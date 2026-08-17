@@ -8,6 +8,8 @@ pub enum Error {
     XmlParse { location: String, message: String },
 
     #[error("Missing required field '{field}' on {object_type} '{gramps_id}'")]
+    /// Missing required field on an object during XML parsing.
+    #[allow(dead_code)]
     MissingField {
         object_type: String,
         gramps_id: String,

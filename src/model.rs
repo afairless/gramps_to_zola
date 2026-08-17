@@ -94,13 +94,22 @@ impl ObjectRef {
 #[derive(Debug, Clone)]
 pub struct EventRef {
     pub handle: String,
+    /// Role this person plays in the event ("Primary", "Family", etc.).
+    /// Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub role: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct ChildRef {
     pub handle: String,
+    /// Relationship of father to this child ("Birth", "Adopted", etc.).
+    /// Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub father_rel: Option<String>,
+    /// Relationship of mother to this child ("Birth", "Adopted", etc.).
+    /// Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub mother_rel: Option<String>,
 }
 
@@ -115,8 +124,14 @@ pub struct Name {
     pub name_type: Option<String>,
     pub first_name: Option<String>,
     pub surname: Option<String>,
+    /// Call name (nickname). Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub call_name: Option<String>,
+    /// Name suffix ("Jr.", "III", etc.). Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub suffix: Option<String>,
+    /// Name title ("Dr.", "Sir", etc.). Reserved for Phase 2 display.
+    #[allow(dead_code)]
     pub title: Option<String>,
     pub display_name: String,
 }

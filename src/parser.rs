@@ -320,6 +320,12 @@ fn handle_start(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
         "header" | "researcher" | "created" | "styling" | "dateyear" | "syear" | "datemonth"
         | "dateday" => {}
 
+        // Top-level container elements and the researcher's own <name>
+        // (guarded `"name"` arm above already handled person names):
+        // structural wrappers with no data to extract.
+        "people" | "families" | "events" | "places" | "sources" | "objects" | "repositories"
+        | "notes" | "name" => {}
+
         // Text content elements
         "gender" => st.text_target = Some(TextTarget::Gender),
         "type" => st.text_target = Some(TextTarget::Type),
