@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE database PUBLIC "-//Gramps//DTD Gramps XML 1.7.1//EN"
+  "http://gramps-project.org/xml/1.7.1/grampsxml.dtd">
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+
+  <!-- ================================================================ -->
+  <!-- Person with a dangling reference to a non-existent family         -->
+  <!-- ================================================================ -->
+  <people>
+    <person handle="_bp001" id="I0000" change="1704067200">
+      <gender>M</gender>
+      <name alt="0" sort="Broken User" display="Broken User">
+        <first>Broken</first>
+        <surname>User</surname>
+      </name>
+      <!-- Dangling reference: no family with handle "_nonexistent_family" -->
+      <childof hlink="_nonexistent_family"/>
+    </person>
+  </people>
+
+  <!-- ================================================================ -->
+  <!-- Media object with a non-existent source file path                 -->
+  <!-- ================================================================ -->
+  <objects>
+    <object handle="_bm001" id="M0000" change="1704067200">
+      <file src="photos/does_not_exist.jpg" mime="image/jpeg"
+            description="Missing media file"/>
+    </object>
+  </objects>
+
+  <!-- ================================================================ -->
+  <!-- Malformed input: truncated XML (unclosed tag)                     -->
+  <!-- NOTE: Keep this at the END so the parser reaches it               -->
+  <!-- ================================================================ -->
+  <notes>
+    <note handle="_bn001" id="N0000" change="1704067200">
+      <text>This note has no closing tag</text>
+      <styling/>
+      <notetype>

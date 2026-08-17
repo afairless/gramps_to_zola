@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE database PUBLIC "-//Gramps//DTD Gramps XML 1.7.1//EN"
+  "http://gramps-project.org/xml/1.7.1/grampsxml.dtd">
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <header>
+    <created date="2025-01-01" version="1.7.1"/>
+    <researcher>
+      <name>Test Researcher</name>
+    </researcher>
+  </header>
+
+  <!-- ================================================================ -->
+  <!-- Notes (leaf nodes, no cross-references)                          -->
+  <!-- ================================================================ -->
+  <notes>
+    <note handle="_n001" id="N0000" change="1704067200">
+      <text>This is a biographical note about Harry Meowser.</text>
+      <styling/>
+      <notetype>General</notetype>
+    </note>
+    <note handle="_n002" id="N0001" change="1704067200">
+      <text>Family history note for the Meowser family.</text>
+      <styling/>
+      <notetype>General</notetype>
+    </note>
+  </notes>
+
+  <!-- ================================================================ -->
+  <!-- Events                                                            -->
+  <!-- ================================================================ -->
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="1867-03-15" quality="calculated">
+        <dateyear>
+          <syear>1867</syear>
+        </dateyear>
+      </dateval>
+      <description>Birth of Harry Meowser</description>
+      <place hlink="_p001"/>
+      <noteref hlink="_n001"/>
+    </event>
+    <event handle="_e002" id="E0001" change="1704067200">
+      <type>Death</type>
+      <dateval val="1934-01-02" quality="calculated">
+        <dateyear>
+          <syear>1934</syear>
+        </dateyear>
+      </dateval>
+      <description>Death of Harry Meowser</description>
+      <place hlink="_p001"/>
+    </event>
+    <event handle="_e003" id="E0002" change="1704067200">
+      <type>Marriage</type>
+      <dateval val="1890-06-01" quality="calculated">
+        <dateyear>
+          <syear>1890</syear>
+        </dateyear>
+      </dateval>
+    </event>
+  </events>
+
+  <!-- ================================================================ -->
+  <!-- People                                                            -->
+  <!-- ================================================================ -->
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <gender>M</gender>
+      <name alt="0" sort="Harry Meowser" display="Harry Meowser">
+        <first>Harry</first>
+        <surname>Meowser</surname>
+      </name>
+      <eventref hlink="_e001" role="Primary"/>
+      <eventref hlink="_e002" role="Primary"/>
+      <childof hlink="_f001"/>
+      <noteref hlink="_n001"/>
+    </person>
+    <person handle="_p002" id="I0001" change="1704067200">
+      <gender>F</gender>
+      <name alt="0" sort="Jane Meowser" display="Jane Meowser">
+        <first>Jane</first>
+        <surname>Meowser</surname>
+      </name>
+      <eventref hlink="_e003" role="Family"/>
+      <parentin hlink="_f001"/>
+    </person>
+    <person handle="_p003" id="I0002" change="1704067200">
+      <gender>M</gender>
+      <name alt="0" sort="Tom Meowser" display="Tom Meowser">
+        <first>Tom</first>
+        <surname>Meowser</surname>
+      </name>
+      <parentin hlink="_f001"/>
+    </person>
+  </people>
+
+  <!-- ================================================================ -->
+  <!-- Families                                                          -->
+  <!-- ================================================================ -->
+  <families>
+    <family handle="_f001" id="F0000" change="1704067200">
+      <type>Married</type>
+      <father hlink="_p003"/>
+      <mother hlink="_p002"/>
+      <childref hlink="_p001" fatherrel="Birth" motherrel="Birth"/>
+      <eventref hlink="_e003" role="Family"/>
+      <noteref hlink="_n002"/>
+    </family>
+  </families>
+
+  <!-- ================================================================ -->
+  <!-- Places                                                            -->
+  <!-- ================================================================ -->
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200">
+      <ptype>City</ptype>
+      <pname>
+        <value>Whiskerton</value>
+      </pname>
+      <noteref hlink="_n001"/>
+    </placeobj>
+  </places>
+
+  <!-- ================================================================ -->
+  <!-- Sources                                                           -->
+  <!-- ================================================================ -->
+  <sources>
+    <source handle="_s001" id="S0000" change="1704067200">
+      <stitle>Meowser Family Bible</stitle>
+      <sauthor>John Meowser</sauthor>
+      <spubinfo>Published privately, 1920</spubinfo>
+      <sabbrev>Bible</sabbrev>
+      <reporef hlink="_r001" mediatype="Document"/>
+      <noteref hlink="_n001"/>
+    </source>
+  </sources>
+
+  <!-- ================================================================ -->
+  <!-- Repositories                                                      -->
+  <!-- ================================================================ -->
+  <repositories>
+    <repository handle="_r001" id="R0000" change="1704067200">
+      <rname>Whiskerton Historical Archive</rname>
+      <rtype>Archive</rtype>
+      <noteref hlink="_n001"/>
+    </repository>
+  </repositories>
+
+  <!-- ================================================================ -->
+  <!-- Media Objects                                                     -->
+  <!-- ================================================================ -->
+  <objects>
+    <object handle="_m001" id="M0000" change="1704067200">
+      <file src="photos/harry_meowser.jpg" mime="image/jpeg"
+            description="Portrait of Harry Meowser"/>
+      <noteref hlink="_n001"/>
+    </object>
+  </objects>
+</database>
