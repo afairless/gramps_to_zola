@@ -267,6 +267,27 @@ mod tests {
     use crate::model::ObjectCounts;
     use std::fs;
 
+    /// Return `true` if the `zola` binary is available on `$PATH`.
+    ///
+    /// Used by scaffold tests to skip gracefully when the binary is
+    /// absent — ensures `cargo test` passes everywhere even though the
+    /// revised scaffold function depends on `zola init`.
+    fn zola_available() -> bool {
+        std::process::Command::new("zola")
+            .arg("--version")
+            .output()
+            .is_ok()
+    }
+
+    #[test]
+    fn zola_available_matches_system_probe() {
+        let probe = std::process::Command::new("zola")
+            .arg("--version")
+            .output()
+            .is_ok();
+        assert_eq!(zola_available(), probe);
+    }
+
     /// Deterministic parse metadata for scaffold tests.
     fn sample_metadata(source: &Path) -> ParseMetadata {
         ParseMetadata {
@@ -290,6 +311,9 @@ mod tests {
 
     #[test]
     fn scaffold_creates_expected_tree() {
+        if !zola_available() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("site");
         let metadata = sample_metadata(Path::new("family.gramps"));
@@ -308,6 +332,9 @@ mod tests {
 
     #[test]
     fn scaffold_writes_provenance_config() {
+        if !zola_available() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("site");
         let metadata = sample_metadata(Path::new("family.gramps"));
@@ -339,6 +366,9 @@ mod tests {
 
     #[test]
     fn scaffold_errors_on_non_empty_dir_without_force() {
+        if !zola_available() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("site");
         fs::create_dir(&out).unwrap();
@@ -353,6 +383,9 @@ mod tests {
 
     #[test]
     fn scaffold_allows_non_empty_dir_with_force() {
+        if !zola_available() {
+            return;
+        }
         let tmp = tempfile::tempdir().unwrap();
         let out = tmp.path().join("site");
         fs::create_dir(&out).unwrap();
