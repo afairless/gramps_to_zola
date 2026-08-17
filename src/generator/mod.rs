@@ -1,0 +1,206 @@
+//! Page generation for all 8 object types.
+//!
+//! Each sub-module implements the generator for one object type plus the
+//! home page. Every generator writes a section `_index.md` containing a
+//! sorted Markdown link list and one `.md` page per item whose TOML
+//! frontmatter the shared templates render.
+
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+use crate::error::Error;
+use crate::index::ResolvedIndex;
+use crate::model::{GrampsDatabase, ObjectRef, ObjectType, ParseMetadata};
+
+pub mod home;
+pub mod person;
+
+/// The 8 object types in canonical order.
+pub const ALL_OBJECT_TYPES: [ObjectType; 8] = [
+    ObjectType::Person,
+    ObjectType::Family,
+    ObjectType::Event,
+    ObjectType::Place,
+    ObjectType::Source,
+    ObjectType::Media,
+    ObjectType::Repository,
+    ObjectType::Note,
+];
+
+/// URL path segment for an object type's section, e.g.
+/// `ObjectType::Person` → `"people"`.
+pub fn object_type_url_path(object_type: ObjectType) -> &'static str {
+    match object_type {
+        ObjectType::Person => "people",
+        ObjectType::Family => "families",
+        ObjectType::Event => "events",
+        ObjectType::Place => "places",
+        ObjectType::Source => "sources",
+        ObjectType::Media => "media",
+        ObjectType::Repository => "repositories",
+        ObjectType::Note => "notes",
+    }
+}
+
+/// Shared generation context: the parsed database, the resolved
+/// cross-reference index, and the output directory.
+pub struct Generator<'a> {
+    pub db: &'a GrampsDatabase,
+    pub idx: &'a ResolvedIndex,
+    pub output_dir: &'a Path,
+}
+
+impl<'a> Generator<'a> {
+    pub fn new(db: &'a GrampsDatabase, idx: &'a ResolvedIndex, output_dir: &'a Path) -> Self {
+        Self {
+            db,
+            idx,
+            output_dir,
+        }
+    }
+
+    /// Generate the home page (`content/_index.md`).
+    pub fn generate_home(&self, metadata: &ParseMetadata) -> Result<(), Error> {
+        home::generate(self, metadata)
+    }
+
+    /// Generate the people section index and item pages.
+    pub fn generate_people(&self) -> Result<(), Error> {
+        person::generate(self)
+    }
+
+    /// Write a Markdown page with TOML frontmatter at `path`.
+    ///
+    /// `extra` becomes the `[extra]` table; all custom fields live there so
+    /// Zola's reserved top-level frontmatter keys are never shadowed.
+    pub fn write_page(
+        &self,
+        path: &Path,
+        title: &str,
+        template_name: &str,
+        extra: Option<toml::Value>,
+        body: &str,
+    ) -> Result<(), Error> {
+        let mut front = toml::map::Map::new();
+        front.insert("title".into(), toml::Value::String(title.to_string()));
+        front.insert(
+            "template".into(),
+            toml::Value::String(template_name.to_string()),
+        );
+        if let Some(extra) = extra {
+            front.insert("extra".into(), extra);
+        }
+        let toml_str = toml::to_string(&toml::Value::Table(front))
+            .map_err(|e| Error::Other(format!("frontmatter serialization failed: {e}")))?;
+        let content = format!("+++\n{}\n+++\n{}", toml_str.trim_end(), body);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(path, &content)?;
+        Ok(())
+    }
+
+    /// Lowercase Gramps ID for use in URL paths and file names.
+    pub fn slug(&self, gramps_id: &str) -> String {
+        gramps_id.to_lowercase()
+    }
+}
+
+/// Serialize `[extra.properties]` from display key/value pairs.
+pub fn properties_table(props: &[(&str, &str)]) -> toml::Value {
+    let mut table = toml::map::Map::new();
+    for (key, value) in props {
+        table.insert(key.to_string(), toml::Value::String(value.to_string()));
+    }
+    toml::Value::Table(table)
+}
+
+/// Serialize `[extra.links]` or `[extra.referenced_by]` from
+/// `(target_ref, label)` pairs, grouped by object type into arrays of
+/// `{ id, label, url }` objects. Categories without links are omitted.
+pub fn links_table(db: &GrampsDatabase, links: &[(ObjectRef, String)]) -> toml::Value {
+    let mut by_type: HashMap<ObjectType, Vec<toml::Value>> = HashMap::new();
+    for (obj_ref, _) in links {
+        let gramps_id = db.gramps_id(*obj_ref);
+        let id_str = gramps_id.to_owned();
+        let mut entry = toml::map::Map::new();
+        entry.insert("id".into(), toml::Value::String(id_str.clone()));
+        entry.insert("label".into(), toml::Value::String(id_str.clone()));
+        entry.insert(
+            "url".into(),
+            toml::Value::String(format!(
+                "/{}/{}/",
+                object_type_url_path(obj_ref.object_type),
+                id_str.to_lowercase()
+            )),
+        );
+        by_type
+            .entry(obj_ref.object_type)
+            .or_default()
+            .push(toml::Value::Table(entry));
+    }
+
+    let mut table = toml::map::Map::new();
+    for object_type in ALL_OBJECT_TYPES {
+        if let Some(entries) = by_type.remove(&object_type) {
+            table.insert(
+                object_type_url_path(object_type).to_string(),
+                toml::Value::Array(entries),
+            );
+        }
+    }
+    toml::Value::Table(table)
+}
+
+/// Parse the TOML frontmatter out of a generated `.md` file.
+#[cfg(test)]
+pub fn parse_frontmatter(path: &Path) -> Result<toml::Value, Error> {
+    let raw = fs::read_to_string(path)?;
+    let toml_str = raw
+        .strip_prefix("+++\n")
+        .and_then(|rest| rest.split_once("\n+++"))
+        .map(|(front, _)| front)
+        .ok_or_else(|| Error::Other(format!("no frontmatter in {}", path.display())))?;
+    toml::from_str(toml_str).map_err(|e| {
+        Error::Other(format!(
+            "invalid frontmatter TOML in {}: {e}",
+            path.display()
+        ))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn object_type_url_path_maps_each_type() {
+        assert_eq!(object_type_url_path(ObjectType::Person), "people");
+        assert_eq!(object_type_url_path(ObjectType::Family), "families");
+        assert_eq!(object_type_url_path(ObjectType::Event), "events");
+        assert_eq!(object_type_url_path(ObjectType::Place), "places");
+        assert_eq!(object_type_url_path(ObjectType::Source), "sources");
+        assert_eq!(object_type_url_path(ObjectType::Media), "media");
+        assert_eq!(object_type_url_path(ObjectType::Repository), "repositories");
+        assert_eq!(object_type_url_path(ObjectType::Note), "notes");
+    }
+
+    #[test]
+    fn properties_table_serializes_pairs() {
+        let value = properties_table(&[("Gender", "Male"), ("Birth", "1867-03-15")]);
+        let table = value.as_table().unwrap();
+        assert_eq!(table["Gender"].as_str(), Some("Male"));
+        assert_eq!(table["Birth"].as_str(), Some("1867-03-15"));
+    }
+
+    #[test]
+    fn slug_lowercases_gramps_ids() {
+        let db = GrampsDatabase::new();
+        let idx = crate::index::build_index(&db).0;
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+        assert_eq!(g.slug("I0000"), "i0000");
+        assert_eq!(g.slug("Mk12"), "mk12");
+    }
+}

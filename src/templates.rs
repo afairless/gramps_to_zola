@@ -90,7 +90,7 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/people/">People</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -99,10 +99,10 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -112,10 +112,10 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -148,7 +148,7 @@ pub const FAMILY_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/families/">Families</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -157,10 +157,10 @@ pub const FAMILY_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -170,10 +170,10 @@ pub const FAMILY_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -206,7 +206,7 @@ pub const EVENT_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/events/">Events</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -215,10 +215,10 @@ pub const EVENT_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -228,10 +228,10 @@ pub const EVENT_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -264,7 +264,7 @@ pub const PLACE_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/places/">Places</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -273,10 +273,10 @@ pub const PLACE_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -286,10 +286,10 @@ pub const PLACE_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -322,7 +322,7 @@ pub const SOURCE_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/sources/">Sources</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -331,10 +331,10 @@ pub const SOURCE_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -344,10 +344,10 @@ pub const SOURCE_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -380,7 +380,7 @@ pub const MEDIA_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/media/">Media</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -389,10 +389,10 @@ pub const MEDIA_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -402,10 +402,10 @@ pub const MEDIA_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -438,7 +438,7 @@ pub const REPOSITORY_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/repositories/">Repositories</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -447,10 +447,10 @@ pub const REPOSITORY_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -460,10 +460,10 @@ pub const REPOSITORY_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -496,7 +496,7 @@ pub const NOTE_HTML: &str = r#"<!DOCTYPE html>
       <a href="/">Home</a> · <a href="/notes/">Notes</a> · {{ page.title }}
     </nav>
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
-    {% if page.extra.properties %}
+    {% if page.extra.properties | length %}
     <h2>Properties</h2>
     <dl>
       {% for key, value in page.extra.properties %}
@@ -505,10 +505,10 @@ pub const NOTE_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
-    {% if page.extra.links %}
+    {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}
@@ -518,10 +518,10 @@ pub const NOTE_HTML: &str = r#"<!DOCTYPE html>
     {% endif %}
     {% endfor %}
     {% endif %}
-    {% if page.extra.referenced_by %}
+    {% if page.extra.referenced_by | length %}
     <h2>Referenced by</h2>
     {% for category, links in page.extra.referenced_by %}
-    {% if links %}
+    {% if links | length %}
     <h3>{{ category | capitalize }}</h3>
     <ul>
       {% for link in links %}

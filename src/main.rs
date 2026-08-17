@@ -3,6 +3,7 @@
 #![allow(dead_code)]
 
 mod error;
+mod generator;
 mod index;
 mod model;
 mod parser;
