@@ -334,8 +334,14 @@ pub fn build_index(db: &GrampsDatabase) -> (ResolvedIndex, Vec<IndexWarning>) {
     // Notes are leaf nodes — no cross-references in Phase 1.
 
     let mut reverse: HashMap<ObjectRef, Vec<(ObjectRef, String)>> = HashMap::new();
-    for (source, links) in &forward {
-        for (target, label) in links {
+    // Iterate `forward` in deterministic key order: `forward` is a HashMap
+    // whose iteration order is randomized per process, and the `reverse`
+    // vectors inherit that order here. Sorting the keys keeps generated
+    // output byte-identical across runs (idempotency).
+    let mut sources: Vec<&ObjectRef> = forward.keys().collect();
+    sources.sort_by_key(|r| (r.object_type as u8, r.index));
+    for source in sources {
+        for (target, label) in &forward[source] {
             reverse
                 .entry(*target)
                 .or_default()
