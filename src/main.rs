@@ -4,6 +4,7 @@
 
 mod error;
 mod model;
+mod parser;
 
 fn main() -> anyhow::Result<()> {
     println!("Gramps to Zola CLI — under construction");
