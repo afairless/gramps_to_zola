@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 /// Structured error types for the Gramps-to-Zola pipeline.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -7,10 +5,7 @@ pub enum Error {
     Io(#[from] std::io::Error),
 
     #[error("XML parse error at {location}: {message}")]
-    XmlParse {
-        location: String,
-        message: String,
-    },
+    XmlParse { location: String, message: String },
 
     #[error("Missing required field '{field}' on {object_type} '{gramps_id}'")]
     MissingField {
