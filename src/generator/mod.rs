@@ -19,6 +19,7 @@ pub mod home;
 pub mod media;
 pub mod person;
 pub mod place;
+pub mod repository;
 pub mod source;
 
 /// The 8 object types in canonical order.
@@ -98,6 +99,11 @@ impl<'a> Generator<'a> {
     /// Generate the media section index and item pages.
     pub fn generate_media(&self) -> Result<(), Error> {
         media::generate(self)
+    }
+
+    /// Generate the repositories section index and item pages.
+    pub fn generate_repositories(&self) -> Result<(), Error> {
+        repository::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.
