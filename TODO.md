@@ -1,31 +1,30 @@
-# Implementation Plan: Gramps-to-Zola CLI Tool
+# Implementation Plan: Use `zola init` Instead of Custom Scaffolding
 
-Source: `docs/research/gramps-to-zola-plan.md`
+Source: `docs/research/zola-init-migration-plan.md`
+
+Migrate `zola_init::scaffold()` from manually creating the Zola project directory tree
+to delegating skeleton creation to `zola init --force`, then overlaying our custom
+`zola.toml`, templates, and content category directories on top.
+
+## Prerequisites
+
+- `zola` binary (≥ 0.23.x) must be on `$PATH` at runtime
+- Existing unit tests in `zola_init.rs` updated gracefully skip when `zola` is absent
+
+## Steps
 
 | # | Commit message | Logical unit | Key deliverables | Tests |
 |---|---|---|---|---|
-| 1 | `chore: scaffold cargo project with dependencies` | Project skeleton | `Cargo.toml`, `src/main.rs` (stub), `src/error.rs` | — |
-| 2 | `feat: define data model and object types` | Data model | `src/model.rs` — structs, enums, `ObjectRef`, `GrampsDatabase`, `GrampsDatabase::gramps_id()`, `DateVal`, `Name`, `ParseMetadata` | Unit |
-| 3 | `test: add gramps xml fixtures` | Test fixtures | `tests/fixtures/minimal.gramps`, `tests/fixtures/broken.gramps` | — |
-| 4 | `feat: parse gramps xml into data model` | XML parser | `src/parser.rs` — `parse_file()` covering all 8 object types | Unit |
-| 5 | `feat: resolve cross-references with reverse-link index` | Cross-reference index | `src/index.rs` — `build_index()`, `ResolvedIndex`, `IndexWarning`, by_handle + forward/reverse maps | Unit, Property-based |
-| 6 | `feat: embed zola templates` | Embedded templates | `src/templates.rs` — 10 Tera template `const &str` constants | Smoke |
-| 7 | `feat: scaffold zola project structure` | Zola project scaffolding | `src/zola_init.rs` — `scaffold()`, `copy_media()`, directory tree, `config.toml` with provenance | Unit |
-| 8 | `feat: generate home and person pages` | Home + Person generator | `src/generator/mod.rs`, `src/generator/home.rs`, `src/generator/person.rs` — frontmatter helpers, home page, person index + item pages | Unit, Integration |
-| 9 | `feat: generate family pages` | Family generator | `src/generator/family.rs` — family index + item pages | Unit, Integration |
-| 10 | `feat: generate event pages` | Event generator | `src/generator/event.rs` — event index + item pages | Unit, Integration |
-| 11 | `feat: generate place pages` | Place generator | `src/generator/place.rs` — place index + item pages | Unit, Integration |
-| 12 | `feat: generate source pages` | Source generator | `src/generator/source.rs` — source index + item pages | Unit, Integration |
-| 13 | `feat: generate media pages` | Media generator | `src/generator/media.rs` — media index + item pages | Unit, Integration |
-| 14 | `feat: generate repository pages` | Repository generator | `src/generator/repository.rs` — repository index + item pages | Unit, Integration |
-| 15 | `feat: generate note pages` | Note generator | `src/generator/note.rs` — note index + item pages | Unit, Integration |
-| 16 | `feat: wire cli and orchestration` | CLI + orchestration | `src/cli.rs` (clap derive), `src/main.rs` (orchestration pipeline), `init_logging()` | Smoke, Integration |
-| 17 | `test: end-to-end pipeline tests` | Integration tests | `tests/integration.rs` — full pipeline, idempotency, bidirectional link invariant | Integration, Property-based |
-| 18 | `docs: readme and usage guide` | Documentation | `README.md` — purpose, quick start, usage, architecture | — |
+| 1 | `feat: add ZolaBinaryNotFound error variant` | Error variant | `src/error.rs` — `#[error("zola binary not found…")] ZolaBinaryNotFound` | — |
+| 2 | `feat: add zola_available test helper and graceful skip` | Test helpers | `src/zola_init.rs` — `zola_available()` helper; update all existing scaffold tests to return early when `zola` is absent | Unit: `zola_available` returns expected bool |
+| 3 | `feat: replace custom zola scaffold with zola init` | Scaffold rewrite | `src/zola_init.rs` — revised `scaffold()` runs `zola init --force`, pipes 10 newlines to prompts, overwrites `zola.toml`, writes templates, creates category dirs; update unit tests for `zola.toml` + `sass/` + `themes/` assertions; update integration tests (`tests/integration.rs`) for `config.toml` → `zola.toml` | Unit, Integration |
+| 4 | `feat: add stale config.toml cleanup and version compatibility check` | Stale cleanup + version guard | `src/zola_init.rs` — remove stale `config.toml` after `zola init`; verify `zola.toml` exists for Zola ≥ 0.23 check; `tests/integration.rs` — idempotency test with stale `config.toml` | Unit: `scaffold_removes_stale_config_toml`, `scaffold_detects_old_zola`; Integration |
+| 5 | `docs: update docs for zola init migration` | Documentation | `docs/research/gramps-to-zola-plan.md` — update Design Decisions entry and Dependencies table; `README.md` — add `zola` prerequisite, reword usage; `src/zola_init.rs` — update module-level doc comment | — |
 
 ## Notes
 
 - Follow **incremental-development** workflow: implement → test → verify → commit each step before starting the next.
 - Each commit uses **conventional commit** format.
-- All steps build cleanly on previous steps — no skipping ahead.
-- Step 9–15 (generators) are individual commits per user preference, one generator type per step.
+- Step 2 must come before Step 3 (the `zola_available()` helper is needed by the revised scaffold tests).
+- Step 3 updates integration tests to expect `zola.toml` instead of `config.toml` so the full test suite passes after the scaffold rewrite.
+- Unit tests for scaffold-related functionality skip gracefully (no-op) when `zola` is not on `$PATH`; `cargo test` passes everywhere.
