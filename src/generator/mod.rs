@@ -13,6 +13,7 @@ use crate::error::Error;
 use crate::index::ResolvedIndex;
 use crate::model::{GrampsDatabase, ObjectRef, ObjectType, ParseMetadata};
 
+pub mod family;
 pub mod home;
 pub mod person;
 
@@ -68,6 +69,11 @@ impl<'a> Generator<'a> {
     /// Generate the people section index and item pages.
     pub fn generate_people(&self) -> Result<(), Error> {
         person::generate(self)
+    }
+
+    /// Generate the families section index and item pages.
+    pub fn generate_families(&self) -> Result<(), Error> {
+        family::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.
