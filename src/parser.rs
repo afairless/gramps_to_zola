@@ -1191,7 +1191,7 @@ mod tests {
         assert_eq!(ev.event_type, "Birth");
         assert!(ev.date.is_some());
         assert_eq!(ev.date.as_ref().unwrap().raw, "1867-03-15");
-        assert_eq!(ev.place.as_deref(), Some("_p001"));
+        assert_eq!(ev.place.as_deref(), Some("_pl001"));
         assert_eq!(ev.description.as_deref(), Some("Birth of Harry Meowser"));
 
         // Check place

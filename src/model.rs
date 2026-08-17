@@ -32,6 +32,65 @@ pub struct ObjectRef {
     pub index: usize,
 }
 
+impl ObjectRef {
+    /// Construct an `ObjectRef` for a Person at index `i`.
+    pub fn person(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Person,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a Family at index `i`.
+    pub fn family(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Family,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for an Event at index `i`.
+    pub fn event(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Event,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a Place at index `i`.
+    pub fn place(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Place,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a Source at index `i`.
+    pub fn source(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Source,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a MediaObject at index `i`.
+    pub fn media(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Media,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a Repository at index `i`.
+    pub fn repository(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Repository,
+            index: i,
+        }
+    }
+    /// Construct an `ObjectRef` for a Note at index `i`.
+    pub fn note(i: usize) -> Self {
+        Self {
+            object_type: ObjectType::Note,
+            index: i,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct EventRef {
     pub handle: String,

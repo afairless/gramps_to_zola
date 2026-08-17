@@ -37,7 +37,7 @@
         </dateyear>
       </dateval>
       <description>Birth of Harry Meowser</description>
-      <place hlink="_p001"/>
+      <place hlink="_pl001"/>
       <noteref hlink="_n001"/>
     </event>
     <event handle="_e002" id="E0001" change="1704067200">
@@ -48,7 +48,7 @@
         </dateyear>
       </dateval>
       <description>Death of Harry Meowser</description>
-      <place hlink="_p001"/>
+      <place hlink="_pl001"/>
     </event>
     <event handle="_e003" id="E0002" change="1704067200">
       <type>Marriage</type>
