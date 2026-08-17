@@ -1,0 +1,196 @@
+//! Media object page generation: section index + item pages.
+
+use crate::error::Error;
+use crate::generator::{Generator, links_table, properties_table};
+use crate::model::{MediaObject, ObjectRef};
+
+/// Sort key for the media index: gramps ID (case-insensitive).
+fn sort_key(media: &MediaObject) -> String {
+    media.gramps_id.to_lowercase()
+}
+
+/// Display title: the description when present, else the gramps ID.
+fn display_title(media: &MediaObject) -> &str {
+    match &media.description {
+        Some(desc) if !desc.is_empty() => desc,
+        _ => &media.gramps_id,
+    }
+}
+
+/// Build the `[extra]` TOML table for one media page.
+fn media_extra(g: &Generator, media_index: usize, media: &MediaObject) -> toml::Value {
+    let obj_ref = ObjectRef::media(media_index);
+
+    let mut props: Vec<(&str, String)> = Vec::new();
+
+    if let Some(mime) = &media.mime
+        && !mime.is_empty()
+    {
+        props.push(("MIME type", mime.clone()));
+    }
+    if let Some(desc) = &media.description
+        && !desc.is_empty()
+    {
+        props.push(("Description", desc.clone()));
+    }
+
+    let prop_pairs: Vec<(&str, &str)> = props
+        .iter()
+        .map(|(key, value)| (*key, value.as_str()))
+        .collect();
+
+    let mut extra = toml::map::Map::new();
+    extra.insert(
+        "gramps_id".into(),
+        toml::Value::String(media.gramps_id.clone()),
+    );
+    extra.insert("properties".into(), properties_table(&prop_pairs));
+    extra.insert(
+        "links".into(),
+        links_table(g.db, g.idx.forward_links(obj_ref)),
+    );
+    extra.insert(
+        "referenced_by".into(),
+        links_table(g.db, g.idx.reverse_links(obj_ref)),
+    );
+    toml::Value::Table(extra)
+}
+
+/// Generate `content/media/_index.md` (sorted link list) and one page per
+/// media object.
+pub fn generate(g: &Generator) -> Result<(), Error> {
+    let mut sorted: Vec<(usize, &MediaObject)> = g.db.media_objects.iter().enumerate().collect();
+    sorted.sort_by(|a, b| sort_key(a.1).cmp(&sort_key(b.1)));
+
+    let mut index_body = String::new();
+    for (index, media) in &sorted {
+        let slug = g.slug(&media.gramps_id);
+        let title = display_title(media);
+        let index_label = if title != media.gramps_id {
+            format!("{title} ({})", media.gramps_id)
+        } else {
+            media.gramps_id.clone()
+        };
+        index_body.push_str(&format!(
+            "- [{label}](/media/{slug}/)\n",
+            label = index_label
+        ));
+        let extra = media_extra(g, *index, media);
+        let path = g
+            .output_dir
+            .join("content")
+            .join("media")
+            .join(format!("{slug}.md"));
+        g.write_page(&path, title, "media.html", Some(extra), "")?;
+    }
+
+    let index_path = g.output_dir.join("content").join("media").join("_index.md");
+    g.write_page(&index_path, "Media", "section.html", None, &index_body)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::generator::Generator;
+    use crate::model::{GrampsDatabase, MediaObject, Note};
+
+    /// A small database with media objects, one linked to a note.
+    fn sample_db() -> GrampsDatabase {
+        let mut db = GrampsDatabase::new();
+
+        db.notes.push(Note {
+            handle: "n1".into(),
+            gramps_id: "N0000".into(),
+            note_type: "General".into(),
+            text: "Media note.".into(),
+        });
+
+        // Media 0: with description and mime, linked to a note.
+        db.media_objects.push(MediaObject {
+            handle: "m1".into(),
+            gramps_id: "M0001".into(),
+            path: "photos/harry.jpg".into(),
+            mime: Some("image/jpeg".into()),
+            description: Some("Portrait of Harry".into()),
+            note_refs: vec!["n1".into()],
+        });
+        // Media 1: minimal — no mime, no description.
+        db.media_objects.push(MediaObject {
+            handle: "m2".into(),
+            gramps_id: "M0000".into(),
+            path: "scan.pdf".into(),
+            mime: None,
+            description: None,
+            note_refs: vec![],
+        });
+
+        db
+    }
+
+    fn frontmatter_of(g: &Generator, relative: &str) -> toml::Value {
+        crate::generator::parse_frontmatter(&g.output_dir.join(relative)).unwrap()
+    }
+
+    #[test]
+    fn media_index_sorted_by_gramps_id() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let raw = std::fs::read_to_string(tmp.path().join("content/media/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        let lines: Vec<&str> = markdown.lines().collect();
+
+        // M0000 sorts before M0001 by gramps_id; M0000 has no description so
+        // the bare ID is used as its label.
+        assert_eq!(lines[0], "- [M0000](/media/m0000/)");
+        assert_eq!(lines[1], "- [Portrait of Harry (M0001)](/media/m0001/)");
+    }
+
+    #[test]
+    fn media_page_has_expected_frontmatter() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/media/m0001.md");
+        assert_eq!(front["title"].as_str(), Some("Portrait of Harry"));
+        assert_eq!(front["template"].as_str(), Some("media.html"));
+        assert_eq!(front["extra"]["gramps_id"].as_str(), Some("M0001"));
+        assert_eq!(
+            front["extra"]["properties"]["MIME type"].as_str(),
+            Some("image/jpeg")
+        );
+        assert_eq!(
+            front["extra"]["properties"]["Description"].as_str(),
+            Some("Portrait of Harry")
+        );
+
+        // Outgoing links: the linked note.
+        let links = front["extra"]["links"].as_table().unwrap();
+        let notes = links["notes"].as_array().unwrap();
+        assert_eq!(notes[0]["label"].as_str(), Some("N0000"));
+    }
+
+    #[test]
+    fn media_without_mime_or_description_omits_properties_and_uses_id_title() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/media/m0000.md");
+        assert_eq!(front["title"].as_str(), Some("M0000"));
+        assert_eq!(front["template"].as_str(), Some("media.html"));
+        let props = front["extra"]["properties"].as_table().unwrap();
+        assert!(props.is_empty(), "minimal media object has no properties");
+    }
+}

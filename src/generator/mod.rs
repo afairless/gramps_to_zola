@@ -16,6 +16,7 @@ use crate::model::{GrampsDatabase, ObjectRef, ObjectType, ParseMetadata};
 pub mod event;
 pub mod family;
 pub mod home;
+pub mod media;
 pub mod person;
 pub mod place;
 pub mod source;
@@ -92,6 +93,11 @@ impl<'a> Generator<'a> {
     /// Generate the sources section index and item pages.
     pub fn generate_sources(&self) -> Result<(), Error> {
         source::generate(self)
+    }
+
+    /// Generate the media section index and item pages.
+    pub fn generate_media(&self) -> Result<(), Error> {
+        media::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.
