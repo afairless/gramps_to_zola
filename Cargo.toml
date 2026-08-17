@@ -29,3 +29,7 @@ assert_cmd = "2"
 predicates = "3"
 # Property-based testing
 proptest = "1"
+# Template parsing smoke test
+tera = "2"
+# JSON value construction for template test context
+serde_json = "1"
