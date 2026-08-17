@@ -17,6 +17,7 @@ pub mod event;
 pub mod family;
 pub mod home;
 pub mod media;
+pub mod note;
 pub mod person;
 pub mod place;
 pub mod repository;
@@ -104,6 +105,11 @@ impl<'a> Generator<'a> {
     /// Generate the repositories section index and item pages.
     pub fn generate_repositories(&self) -> Result<(), Error> {
         repository::generate(self)
+    }
+
+    /// Generate the notes section index and item pages.
+    pub fn generate_notes(&self) -> Result<(), Error> {
+        note::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.
