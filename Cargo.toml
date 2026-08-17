@@ -1,0 +1,29 @@
+[package]
+name = "gramps_to_zola"
+version = "0.1.0"
+edition = "2024"
+description = "Convert Gramps XML files into Zola static websites"
+
+[dependencies]
+# CLI argument parsing
+clap = { version = "4", features = ["derive"] }
+# XML parsing
+quick-xml = "0.37"
+# Structured error types
+thiserror = "2"
+# Top-level Result convenience
+anyhow = "1"
+# Structured logging
+log = "0.4"
+env_logger = "0.11"
+# TOML serialization for frontmatter
+toml = "0.8"
+# Timestamps and date handling
+chrono = { version = "0.4", features = ["serde"] }
+
+[dev-dependencies]
+# Isolated temp directories for tests
+tempfile = "3"
+# CLI integration tests
+assert_cmd = "2"
+predicates = "3"

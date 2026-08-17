@@ -1,0 +1,36 @@
+use std::path::PathBuf;
+
+/// Structured error types for the Gramps-to-Zola pipeline.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("XML parse error at {location}: {message}")]
+    XmlParse {
+        location: String,
+        message: String,
+    },
+
+    #[error("Missing required field '{field}' on {object_type} '{gramps_id}'")]
+    MissingField {
+        object_type: String,
+        gramps_id: String,
+        field: &'static str,
+    },
+
+    #[error("Output directory '{path}' already exists and is non-empty. Use --force to overwrite.")]
+    OutputDirExists { path: String },
+
+    #[error("{0}")]
+    Other(String),
+}
+
+impl From<quick_xml::Error> for Error {
+    fn from(err: quick_xml::Error) -> Self {
+        Error::XmlParse {
+            location: String::from("<unknown>"),
+            message: err.to_string(),
+        }
+    }
+}
