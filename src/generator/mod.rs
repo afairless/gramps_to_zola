@@ -18,6 +18,7 @@ pub mod family;
 pub mod home;
 pub mod person;
 pub mod place;
+pub mod source;
 
 /// The 8 object types in canonical order.
 pub const ALL_OBJECT_TYPES: [ObjectType; 8] = [
@@ -86,6 +87,11 @@ impl<'a> Generator<'a> {
     /// Generate the places section index and item pages.
     pub fn generate_places(&self) -> Result<(), Error> {
         place::generate(self)
+    }
+
+    /// Generate the sources section index and item pages.
+    pub fn generate_sources(&self) -> Result<(), Error> {
+        source::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.
