@@ -1,0 +1,338 @@
+//! End-to-end pipeline tests.
+//!
+//! These run the compiled binary against `tests/fixtures/minimal.gramps`
+//! and verify properties of the *generated output*:
+//!
+//! 1. **Full pipeline** — the output tree exists and a known page's
+//!    frontmatter matches the expected content.
+//! 2. **Idempotency** — running the tool twice with the same input and
+//!    output specification produces byte-identical output (modulo the
+//!    run-time `parsed_at` provenance timestamp in `config.toml`).
+//! 3. **Bidirectional link invariant** — for every link on every generated
+//!    page there is a reciprocal "referenced by" entry on the target page,
+//!    and vice versa.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// The .gramps fixture used by every test here.
+const FIXTURE: &str = "tests/fixtures/minimal.gramps";
+
+/// Helper: return a command for the compiled binary.
+fn binary() -> Command {
+    let bin = assert_cmd::cargo::cargo_bin("gramps_to_zola");
+    Command::new(bin)
+}
+
+/// Run the full pipeline on `FIXTURE` into `out`. Panics on failure with
+/// the captured stderr for diagnostics.
+fn run_pipeline(out: &Path, extra_args: &[&str]) {
+    let output = binary()
+        .arg(FIXTURE)
+        .arg(out)
+        .args(extra_args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "pipeline failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// Extract the TOML frontmatter from a generated `.md` file.
+fn frontmatter(path: &Path) -> toml::Value {
+    let raw = fs::read_to_string(path).expect("page file readable");
+    let front = raw
+        .strip_prefix("+++\n")
+        .and_then(|rest| rest.split_once("\n+++"))
+        .map(|(front, _)| front)
+        .unwrap_or_else(|| panic!("no frontmatter in {}", path.display()));
+    toml::from_str(front).unwrap_or_else(|e| panic!("invalid TOML in {}: {e}", path.display()))
+}
+
+/// ---------------------------------------------------------------------------
+/// 1. Full pipeline
+/// ---------------------------------------------------------------------------
+
+#[test]
+fn full_pipeline_generates_expected_person_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    // Default args: media copying is exercised too (the fixture now has a
+    // real file at tests/fixtures/photos/harry_meowser.jpg).
+    run_pipeline(tmp.path(), &[]);
+
+    let out = tmp.path();
+    assert!(out.join("config.toml").is_file(), "config.toml missing");
+    assert!(
+        out.join("static/media/harry_meowser.jpg").is_file(),
+        "media file not copied into static/media/"
+    );
+
+    let person_path = out.join("content/people/i0000.md");
+    assert!(person_path.is_file(), "person page missing");
+
+    let front = frontmatter(&person_path);
+    assert_eq!(front["title"].as_str(), Some("Harry Meowser"));
+    assert_eq!(front["template"].as_str(), Some("person.html"));
+    assert_eq!(front["extra"]["gramps_id"].as_str(), Some("I0000"));
+
+    // Properties derived from the person's events and names.
+    let props = &front["extra"]["properties"];
+    assert_eq!(props["Gender"].as_str(), Some("Male"));
+    assert_eq!(props["Birth"].as_str(), Some("1867-03-15, Whiskerton"));
+    assert_eq!(props["Death"].as_str(), Some("1934-01-02, Whiskerton"));
+    assert_eq!(props["Names"].as_str(), Some("Name: Harry Meowser"));
+
+    // Outgoing links: the family Harry is a child of, his birth/death
+    // events, and his note.
+    let links = &front["extra"]["links"];
+    let families = links["families"].as_array().unwrap();
+    assert_eq!(families.len(), 1);
+    assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+    assert_eq!(families[0]["url"].as_str(), Some("/families/f0000/"));
+
+    let events = links["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "birth + death events expected");
+    assert_eq!(events[0]["url"].as_str(), Some("/events/e0000/"));
+    assert_eq!(events[1]["url"].as_str(), Some("/events/e0001/"));
+
+    let notes = links["notes"].as_array().unwrap();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0]["url"].as_str(), Some("/notes/n0000/"));
+
+    // Incoming links: the family references Harry as a child.
+    let referenced_by = &front["extra"]["referenced_by"];
+    let families = referenced_by["families"].as_array().unwrap();
+    assert_eq!(families.len(), 1);
+    assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+    assert_eq!(families[0]["url"].as_str(), Some("/families/f0000/"));
+}
+
+#[test]
+fn full_pipeline_generates_note_page_with_body() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let note_path = tmp.path().join("content/notes/n0000.md");
+    let raw = fs::read_to_string(&note_path).unwrap();
+    let front = frontmatter(&note_path);
+    assert_eq!(front["title"].as_str(), Some("N0000"));
+    assert_eq!(front["template"].as_str(), Some("note.html"));
+    assert_eq!(
+        front["extra"]["properties"]["Note type"].as_str(),
+        Some("General")
+    );
+
+    // The note text is the Markdown body.
+    let body = raw.split_once("\n+++\n").unwrap().1;
+    assert_eq!(body, "This is a biographical note about Harry Meowser.");
+}
+
+/// ---------------------------------------------------------------------------
+/// 2. Idempotency
+/// ---------------------------------------------------------------------------
+
+#[test]
+fn pipeline_output_is_idempotent() {
+    let run_a = tempfile::tempdir().unwrap();
+    let run_b = tempfile::tempdir().unwrap();
+    run_pipeline(run_a.path(), &[]);
+    run_pipeline(run_b.path(), &[]);
+
+    // Same set of output files, byte-identical content — except config.toml,
+    // whose `parsed_at` provenance timestamp legitimately differs per run.
+    let files_a = all_files(run_a.path());
+    let files_b = all_files(run_b.path());
+    assert_eq!(files_a, files_b, "output file sets differ between runs");
+
+    for rel in &files_a {
+        let bytes_a = fs::read(run_a.path().join(rel)).unwrap();
+        let bytes_b = fs::read(run_b.path().join(rel)).unwrap();
+        if bytes_a == bytes_b {
+            continue;
+        }
+        // The only permitted difference: the run-time timestamp in config.toml.
+        assert_eq!(
+            rel.as_path(),
+            Path::new("config.toml"),
+            "output differs at {rel:?}"
+        );
+        assert_eq!(
+            config_without_timestamp(&bytes_a),
+            config_without_timestamp(&bytes_b),
+            "config.toml differs beyond the parsed_at timestamp"
+        );
+    }
+}
+
+/// All files under `root`, as paths relative to `root`, sorted.
+fn all_files(root: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+            } else {
+                files.push(path.strip_prefix(root).unwrap().to_path_buf());
+            }
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Parse config.toml bytes with the `parsed_at` value blanked, so two runs
+/// can be compared structurally.
+fn config_without_timestamp(raw: &[u8]) -> toml::Value {
+    let raw_str = std::str::from_utf8(raw).expect("config.toml is valid UTF-8");
+    let mut config: toml::Value = toml::from_str(raw_str).unwrap();
+    let generator = config
+        .as_table_mut()
+        .unwrap()
+        .get_mut("extra")
+        .unwrap()
+        .as_table_mut()
+        .unwrap()
+        .get_mut("generator")
+        .unwrap()
+        .as_table_mut()
+        .unwrap();
+    generator.insert("parsed_at".into(), toml::Value::String("<run-time>".into()));
+    config
+}
+
+/// ---------------------------------------------------------------------------
+/// 3. Bidirectional link invariant
+/// ---------------------------------------------------------------------------
+
+#[test]
+fn bidirectional_link_invariant_holds_for_every_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let content_dir = tmp.path().join("content");
+
+    // Map every generated page URL to its parsed frontmatter.
+    let mut pages: std::collections::BTreeMap<String, toml::Value> = Default::default();
+    for rel in all_files(&content_dir) {
+        let path = content_dir.join(&rel);
+        let front = frontmatter(&path);
+        let url = content_file_to_url(&rel);
+        pages.insert(url, front);
+    }
+
+    // Every link on a page must be reciprocated by a "referenced by" entry
+    // on the target page pointing back at the source.
+    for (url, front) in &pages {
+        let Some(links) = front.get("extra").and_then(|e| e.get("links")) else {
+            continue; // home and section index pages carry no links
+        };
+        for entry in link_entries(links) {
+            let target_url = entry["url"].as_str().expect("link url");
+            let target_path = content_dir.join(url_to_content_path(target_url));
+            assert!(
+                target_path.exists(),
+                "page {url} links to missing target {target_url} (path {target_path:?})"
+            );
+            let target = pages
+                .get(target_url)
+                .unwrap_or_else(|| panic!("page {url} links to ungenerated {target_url}"));
+            let referenced_by = target
+                .get("extra")
+                .and_then(|e| e.get("referenced_by"))
+                .expect("target page has no referenced_by section");
+            assert!(
+                link_entries(referenced_by)
+                    .iter()
+                    .any(|e| e["url"].as_str() == Some(url)),
+                "link {target_url} from {url} is not reciprocated on {target_url}"
+            );
+        }
+    }
+
+    // And conversely: every "referenced by" entry on a page must be a link
+    // on the source page.
+    for (url, front) in &pages {
+        let Some(referenced_by) = front.get("extra").and_then(|e| e.get("referenced_by")) else {
+            continue;
+        };
+        for entry in link_entries(referenced_by) {
+            let source_url = entry["url"].as_str().expect("referenced-by url");
+            let source = pages
+                .get(source_url)
+                .unwrap_or_else(|| panic!("page {url} is referenced by ungenerated {source_url}"));
+            let links = source
+                .get("extra")
+                .and_then(|e| e.get("links"))
+                .expect("source page has no links section");
+            assert!(
+                link_entries(links)
+                    .iter()
+                    .any(|e| e["url"].as_str() == Some(url)),
+                "referenced_by {source_url} on {url} is not reciprocated on {source_url}"
+            );
+        }
+    }
+}
+
+/// Flatten every `[{ id, label, url }, ...]` array in a links/referenced_by
+/// table into a single list of entries.
+fn link_entries(links: &toml::Value) -> Vec<&toml::Value> {
+    links
+        .as_table()
+        .expect("links table")
+        .values()
+        .flat_map(|arr| arr.as_array().expect("links array").iter())
+        .collect()
+}
+
+/// Map a content-relative file path to its site URL, e.g.
+/// `people/i0000.md` → `/people/i0000/`, `people/_index.md` → `/people/`,
+/// `_index.md` → `/`.
+fn content_file_to_url(rel: &Path) -> String {
+    let parent = rel
+        .parent()
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stem = rel
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if parent.is_empty() {
+        if stem == "_index" {
+            "/".to_string()
+        } else {
+            format!("/{stem}/")
+        }
+    } else if stem == "_index" {
+        format!("/{parent}/")
+    } else {
+        format!("/{parent}/{stem}/")
+    }
+}
+
+/// Map a site URL back to its content-relative file path, e.g.
+/// `/people/i0000/` → `people/i0000.md`, `/people/` → `people/_index.md`,
+/// `/` → `_index.md`.
+fn url_to_content_path(url: &str) -> PathBuf {
+    let trimmed = url.trim_matches('/');
+    if trimmed.is_empty() {
+        return PathBuf::from("_index.md");
+    }
+    let segments: Vec<&str> = trimmed.split('/').collect();
+    if segments.len() == 1 {
+        PathBuf::from(segments[0]).join("_index.md")
+    } else {
+        let mut path = PathBuf::new();
+        for segment in &segments[..segments.len() - 1] {
+            path.push(segment);
+        }
+        path.push(format!("{}.md", segments[segments.len() - 1]));
+        path
+    }
+}
