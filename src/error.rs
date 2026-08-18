@@ -19,7 +19,9 @@ pub enum Error {
     #[error("Output directory '{path}' already exists and is non-empty. Use --force to overwrite.")]
     OutputDirExists { path: String },
 
-    #[error("zola binary not found on $PATH. Install zola (https://www.getzola.org) and ensure it is available.")]
+    #[error(
+        "zola binary not found on $PATH. Install zola (https://www.getzola.org) and ensure it is available."
+    )]
     #[allow(dead_code)] // constructed once `zola init` scaffolding lands
     ZolaBinaryNotFound,
 
