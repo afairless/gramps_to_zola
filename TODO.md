@@ -1,30 +1,35 @@
-# Implementation Plan: Use `zola init` Instead of Custom Scaffolding
+# Implementation Plan: Fix `<rel>` Family Relationship Element Parsing
 
-Source: `docs/research/zola-init-migration-plan.md`
+Source: `docs/research/rel-element-fix-plan.md`
 
-Migrate `zola_init::scaffold()` from manually creating the Zola project directory tree
-to delegating skeleton creation to `zola init --force`, then overlaying our custom
-`zola.toml`, templates, and content category directories on top.
+Add parsing support for the standard GRAMPS `<rel type="..."/>` element inside `<family>`.
+Replace the non-standard `<type>Married</type>` test fixture format with the DTD-compliant `<rel>` element.
+Update tests and remove dead code.
 
 ## Prerequisites
 
-- `zola` binary (≥ 0.23.x) must be on `$PATH` at runtime
-- Existing unit tests in `zola_init.rs` updated gracefully skip when `zola` is absent
+- The workspace must be clean (`git status` clean, all existing tests pass).
+- Rust toolchain with `cargo test`, `cargo clippy`, and `cargo fmt`.
 
 ## Steps
 
 | # | Commit message | Logical unit | Key deliverables | Tests |
 |---|---|---|---|---|
-| 1 | `feat: add ZolaBinaryNotFound error variant` | Error variant | `src/error.rs` — `#[error("zola binary not found…")] ZolaBinaryNotFound` | — |
-| 2 | `feat: add zola_available test helper and graceful skip` | Test helpers | `src/zola_init.rs` — `zola_available()` helper; update all existing scaffold tests to return early when `zola` is absent | Unit: `zola_available` returns expected bool |
-| 3 | `feat: replace custom zola scaffold with zola init` | Scaffold rewrite | `src/zola_init.rs` — revised `scaffold()` runs `zola init --force`, pipes 10 newlines to prompts, overwrites `zola.toml`, writes templates, creates category dirs; update unit tests for `zola.toml` + `sass/` + `themes/` assertions; update integration tests (`tests/integration.rs`) for `config.toml` → `zola.toml` | Unit, Integration |
-| 4 | `feat: add stale config.toml cleanup and version compatibility check` | Stale cleanup + version guard | `src/zola_init.rs` — remove stale `config.toml` after `zola init`; verify `zola.toml` exists for Zola ≥ 0.23 check; `tests/integration.rs` — idempotency test with stale `config.toml` | Unit: `scaffold_removes_stale_config_toml`, `scaffold_detects_old_zola`; Integration |
-| 5 | `docs: update docs for zola init migration` | Documentation | `docs/research/gramps-to-zola-plan.md` — update Design Decisions entry and Dependencies table; `README.md` — add `zola` prerequisite, reword usage; `src/zola_init.rs` — update module-level doc comment | — |
+| 1 | `feat: add <rel> element handling to parser` | `<rel>` handler in `handle_start` and `handle_empty` | `src/parser.rs` — new `"rel"` arm in both `handle_start()` and `handle_empty()` that extracts `type` attribute into `family.rel_type` | Unit: all existing tests still pass (both `<type>` text path and new `<rel>` attr path work simultaneously) |
+| 2 | `test: update minimal.gramps fixture to use standard <rel> format` | Test fixture update | `tests/fixtures/minimal.gramps` — replace `<type>Married</type>` with `<rel type="Married"/>` | Unit: `test_parse_minimal_success` still checks `fam.rel_type == "Married"`; family generator tests check `"Rel type"` frontmatter |
+| 3 | `refactor: remove dead family branch from TextTarget::Type handler` | Dead code cleanup | `src/parser.rs` — remove `else if let Some(ref mut f) = st.current_family { f.rel_type = trimmed; }` from `handle_text()` | Unit: all existing tests pass (fixture no longer uses `<type>` inside families) |
+| 4 | `test: add edge-case tests for <rel> element` | Edge-case tests | `src/parser.rs` — `test_rel_outside_family_is_ignored`, `test_rel_without_type_falls_back_to_empty`, `test_family_without_rel_has_empty_rel_type` | Unit: three new tests exercising edge cases |
+
+## Ordering rationale
+
+1. **Step 1 first** — Adding the `<rel>` handler is safe alongside the existing `<type>` text path. No tests break.
+2. **Step 2 depends on Step 1** — The fixture now uses `<rel>`, which requires the handler added in Step 1.
+3. **Step 3 depends on Step 2** — Removing the dead code is safe only after the fixture no longer uses `<type>` inside families.
+4. **Step 4 after Step 1** — Edge-case tests validate the new `<rel>` handler. They can be added at any point after Step 1, but placing them last avoids interfering with the test/fixture/cleanup transition.
 
 ## Notes
 
 - Follow **incremental-development** workflow: implement → test → verify → commit each step before starting the next.
 - Each commit uses **conventional commit** format.
-- Step 2 must come before Step 3 (the `zola_available()` helper is needed by the revised scaffold tests).
-- Step 3 updates integration tests to expect `zola.toml` instead of `config.toml` so the full test suite passes after the scaffold rewrite.
-- Unit tests for scaffold-related functionality skip gracefully (no-op) when `zola` is not on `$PATH`; `cargo test` passes everywhere.
+- `cargo clippy --all-targets --all-features -- -D warnings` and `cargo fmt --check` must pass on every step.
+- After all steps, verify against a real `.gramps` file: `cargo run --release /path/to/data.gramps /tmp/test-site/` and confirm no `<rel>` warnings appear and family pages show correct relationship types.
