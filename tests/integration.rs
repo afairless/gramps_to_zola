@@ -207,7 +207,78 @@ fn config_without_timestamp(raw: &[u8]) -> toml::Value {
 }
 
 /// ---------------------------------------------------------------------------
-/// 3. Bidirectional link invariant
+/// 3. Stale config.toml cleanup
+/// ---------------------------------------------------------------------------
+
+#[test]
+fn pipeline_removes_stale_config_toml() {
+    // Run the pipeline into a dir that already has a stale config.toml
+    // (from an older version of the tool). The stale file must be removed
+    // and the output must be identical to a fresh run.
+    let stale_dir = tempfile::tempdir().unwrap();
+    fs::write(stale_dir.path().join("config.toml"), "old config").unwrap();
+
+    let output = binary()
+        .arg(FIXTURE)
+        .arg(stale_dir.path())
+        .arg("--no-media")
+        .arg("--force")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stale-dir run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The stale config.toml must be gone.
+    assert!(!stale_dir.path().join("config.toml").exists());
+    assert!(stale_dir.path().join("zola.toml").is_file());
+
+    // Fresh run for comparison.
+    let fresh_dir = tempfile::tempdir().unwrap();
+    let output = binary()
+        .arg(FIXTURE)
+        .arg(fresh_dir.path())
+        .arg("--no-media")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "fresh run failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The file sets must be identical.
+    let stale_files = all_files(stale_dir.path());
+    let fresh_files = all_files(fresh_dir.path());
+    assert_eq!(
+        stale_files, fresh_files,
+        "stale-dir and fresh-dir file sets differ"
+    );
+
+    // Byte-identical content except for the parsed_at timestamp.
+    for rel in &stale_files {
+        let stale_bytes = fs::read(stale_dir.path().join(rel)).unwrap();
+        let fresh_bytes = fs::read(fresh_dir.path().join(rel)).unwrap();
+        if stale_bytes == fresh_bytes {
+            continue;
+        }
+        assert_eq!(
+            rel.as_path(),
+            Path::new("zola.toml"),
+            "output differs at {rel:?}"
+        );
+        assert_eq!(
+            config_without_timestamp(&stale_bytes),
+            config_without_timestamp(&fresh_bytes),
+            "zola.toml differs beyond the parsed_at timestamp"
+        );
+    }
+}
+
+/// ---------------------------------------------------------------------------
+/// 4. Bidirectional link invariant
 /// ---------------------------------------------------------------------------
 
 #[test]

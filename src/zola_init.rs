@@ -79,6 +79,17 @@ pub fn scaffold(
         return Err(Error::Other(format!("zola init failed: {}", stderr.trim())));
     }
 
+    // Verify that `zola init` produced a `zola.toml` (Zola >= 0.23).
+    // Older Zola versions produce `config.toml` instead, which would
+    // leave the site with two config files.
+    ensure_zola_toml_present(output_dir)?;
+
+    // Remove stale config.toml from older versions of this tool.
+    let config_toml = output_dir.join("config.toml");
+    if config_toml.exists() {
+        fs::remove_file(&config_toml)?;
+    }
+
     // Overwrite zola.toml with our custom config.
     fs::write(
         output_dir.join("zola.toml"),
@@ -107,6 +118,20 @@ pub fn scaffold(
 /// True when `dir` exists and contains no entries.
 fn is_dir_empty(dir: &Path) -> Result<bool, Error> {
     Ok(fs::read_dir(dir)?.next().is_none())
+}
+
+/// Verify that `zola init` produced a `zola.toml` (Zola >= 0.23).
+///
+/// Older Zola versions produce `config.toml` instead, which would leave
+/// the site with two config files. Returned as an error so the user knows
+/// to upgrade Zola.
+fn ensure_zola_toml_present(output_dir: &Path) -> Result<(), Error> {
+    if output_dir.join("zola.toml").exists() {
+        return Ok(());
+    }
+    Err(Error::Other(
+        "zola init did not produce zola.toml — Zola >= 0.23 required".into(),
+    ))
 }
 
 /// Serialize the site `zola.toml`, embedding generator provenance in
@@ -439,6 +464,47 @@ mod tests {
         assert!(out.join("zola.toml").is_file());
         // Pre-existing files are overwritten in place, never deleted.
         assert!(out.join("stale.txt").is_file());
+    }
+
+    #[test]
+    fn scaffold_removes_stale_config_toml() {
+        if !zola_available() {
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("site");
+        fs::create_dir(&out).unwrap();
+        // A config.toml left over from an older version of the tool.
+        fs::write(out.join("config.toml"), "old config").unwrap();
+        fs::write(out.join("stale.txt"), "x").unwrap();
+        let metadata = sample_metadata(Path::new("family.gramps"));
+
+        scaffold(&out, "T", &metadata, true).unwrap();
+
+        // The stale config.toml is removed so only zola.toml remains.
+        assert!(!out.join("config.toml").exists());
+        assert!(out.join("zola.toml").is_file());
+        // Unrelated pre-existing files still persist.
+        assert!(out.join("stale.txt").is_file());
+    }
+
+    #[test]
+    fn scaffold_detects_old_zola() {
+        // Simulate an old Zola (< 0.23) that produced config.toml instead
+        // of zola.toml: only config.toml present in the output dir. The
+        // version guard must reject the skeleton.
+        let tmp = tempfile::tempdir().unwrap();
+        let out = tmp.path().join("site");
+        fs::create_dir(&out).unwrap();
+        fs::write(out.join("config.toml"), "old zola config").unwrap();
+
+        let err = ensure_zola_toml_present(&out).unwrap_err();
+        let message = err.to_string();
+        assert!(
+            message.contains("zola.toml"),
+            "unexpected message: {message}"
+        );
+        assert!(message.contains("0.23"), "unexpected message: {message}");
     }
 
     /// A database with media objects covering valid, nested, missing,
