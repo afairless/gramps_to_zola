@@ -508,8 +508,6 @@ fn handle_text(trimmed: String, st: &mut ParseState) {
         Some(TextTarget::Type) => {
             if let Some(ref mut ev) = st.current_event {
                 ev.event_type = trimmed;
-            } else if let Some(ref mut f) = st.current_family {
-                f.rel_type = trimmed;
             }
         }
         Some(TextTarget::FirstName) => {
