@@ -99,7 +99,7 @@
   <!-- ================================================================ -->
   <families>
     <family handle="_f001" id="F0000" change="1704067200">
-      <type>Married</type>
+      <rel type="Married"/>
       <father hlink="_p003"/>
       <mother hlink="_p002"/>
       <childref hlink="_p001" fatherrel="Birth" motherrel="Birth"/>
