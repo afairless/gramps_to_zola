@@ -256,6 +256,13 @@ fn handle_start(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
                 f.mother = Some(handle);
             }
         }
+        "rel" => {
+            if let Some(ref mut family) = st.current_family
+                && let Some(rel_type) = get_attr(e, b"type")
+            {
+                family.rel_type = rel_type;
+            }
+        }
         "noteref" => {
             if let Some(handle) = get_attr(e, b"hlink") {
                 if let Some(ref mut p) = st.current_person {
@@ -413,6 +420,13 @@ fn handle_empty(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
                 && let Some(ref mut f) = st.current_family
             {
                 f.mother = Some(handle);
+            }
+        }
+        "rel" => {
+            if let Some(ref mut family) = st.current_family
+                && let Some(rel_type) = get_attr(e, b"type")
+            {
+                family.rel_type = rel_type;
             }
         }
         "noteref" => {
