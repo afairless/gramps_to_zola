@@ -1263,4 +1263,105 @@ mod tests {
             err
         );
     }
+
+    // -----------------------------------------------------------------------
+    // Edge-case tests for <rel> element
+    // -----------------------------------------------------------------------
+
+    /// Parse an inline XML string and return the database, using the same
+    /// reader configuration as parse_file.
+    fn parse_xml_str(xml: &str) -> GrampsDatabase {
+        let mut reader = Reader::from_str(xml);
+        reader.config_mut().trim_text(true);
+        reader.config_mut().expand_empty_elements = true;
+
+        let mut db = GrampsDatabase::new();
+        let mut buf = Vec::new();
+        let mut st = ParseState::new();
+
+        loop {
+            match reader.read_event_into(&mut buf) {
+                Ok(XmlEvent::Start(ref e)) => {
+                    let tag_name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    handle_start(&tag_name, e, &mut st);
+                }
+                Ok(XmlEvent::Empty(ref e)) => {
+                    let tag_name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    handle_empty(&tag_name, e, &mut st);
+                }
+                Ok(XmlEvent::Text(ref e)) => {
+                    let text = e.unescape().unwrap_or_default().to_string();
+                    let trimmed = text.trim().to_string();
+                    if !trimmed.is_empty() {
+                        handle_text(trimmed, &mut st);
+                    }
+                }
+                Ok(XmlEvent::End(ref e)) => {
+                    let tag_name = String::from_utf8_lossy(e.name().as_ref()).to_string();
+                    handle_end(&tag_name, &mut db, &mut st);
+                }
+                Ok(XmlEvent::Eof) => break,
+                _ => {}
+            }
+            buf.clear();
+        }
+
+        db
+    }
+
+    #[test]
+    fn test_rel_outside_family_is_ignored() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <families>
+    <rel type="Married"/>
+    <family handle="_f001" id="F0000" change="1704067200">
+      <father hlink="_p001"/>
+      <mother hlink="_p002"/>
+    </family>
+  </families>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.families.len(), 1, "expected 1 family");
+        // The <rel> before <family> should not set rel_type on the family
+        assert_eq!(db.families[0].rel_type, "", "rel_type should be empty");
+    }
+
+    #[test]
+    fn test_rel_without_type_falls_back_to_empty() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <families>
+    <family handle="_f001" id="F0000" change="1704067200">
+      <rel/>
+      <father hlink="_p001"/>
+      <mother hlink="_p002"/>
+    </family>
+  </families>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.families.len(), 1, "expected 1 family");
+        // <rel> without a type attribute should leave rel_type as empty string
+        assert_eq!(db.families[0].rel_type, "", "rel_type should be empty");
+    }
+
+    #[test]
+    fn test_family_without_rel_has_empty_rel_type() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <families>
+    <family handle="_f001" id="F0000" change="1704067200">
+      <father hlink="_p001"/>
+      <mother hlink="_p002"/>
+    </family>
+  </families>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.families.len(), 1, "expected 1 family");
+        // DTD says rel? (zero or one); a family with no rel should have empty rel_type
+        assert_eq!(db.families[0].rel_type, "", "rel_type should be empty");
+    }
 }
