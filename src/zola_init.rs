@@ -7,7 +7,9 @@
 
 use std::collections::HashSet;
 use std::fs;
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use log::{debug, info, warn};
 
@@ -44,18 +46,53 @@ pub fn scaffold(
         });
     }
 
-    fs::create_dir_all(output_dir.join("templates"))?;
-    fs::create_dir_all(output_dir.join("static").join("media"))?;
-    for category in CATEGORIES {
-        fs::create_dir_all(output_dir.join("content").join(category))?;
+    // Ensure output dir exists (zola init needs a dir to cd into).
+    fs::create_dir_all(output_dir)?;
+
+    // Run `zola init --force` in the output directory, piping 10 newlines
+    // to answer the interactive prompts (URL, Sass compilation, search
+    // index, and any future prompts — extra newlines are harmless).
+    let mut child = Command::new("zola")
+        .args(["init", "--force"])
+        .current_dir(output_dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Error::ZolaBinaryNotFound
+            } else {
+                Error::Io(e)
+            }
+        })?;
+
+    // Write 10 newlines to answer prompts.
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin.write_all(b"\n\n\n\n\n\n\n\n\n\n")?;
+    }
+    // stdin is dropped here, closing the pipe.
+
+    let init_output = child.wait_with_output()?;
+    if !init_output.status.success() {
+        let stderr = String::from_utf8_lossy(&init_output.stderr);
+        return Err(Error::Other(format!("zola init failed: {}", stderr.trim())));
     }
 
+    // Overwrite zola.toml with our custom config.
     fs::write(
-        output_dir.join("config.toml"),
+        output_dir.join("zola.toml"),
         render_config(title, metadata)?,
     )?;
+
+    // Write embedded templates.
     for (name, content) in templates::TEMPLATES {
         fs::write(output_dir.join("templates").join(name), content)?;
+    }
+
+    // Create content category directories.
+    for category in CATEGORIES {
+        fs::create_dir_all(output_dir.join("content").join(category))?;
     }
 
     info!(
@@ -72,7 +109,7 @@ fn is_dir_empty(dir: &Path) -> Result<bool, Error> {
     Ok(fs::read_dir(dir)?.next().is_none())
 }
 
-/// Serialize the site `config.toml`, embedding generator provenance in
+/// Serialize the site `zola.toml`, embedding generator provenance in
 /// `[extra.generator]` for the home page template.
 fn render_config(title: &str, metadata: &ParseMetadata) -> Result<String, Error> {
     let mut root = toml::map::Map::new();
@@ -144,7 +181,7 @@ fn render_config(title: &str, metadata: &ParseMetadata) -> Result<String, Error>
     root.insert("extra".into(), toml::Value::Table(extra));
 
     toml::to_string(&toml::Value::Table(root))
-        .map_err(|e| Error::Other(format!("failed to serialize config.toml: {e}")))
+        .map_err(|e| Error::Other(format!("failed to serialize zola.toml: {e}")))
 }
 
 /// The input file's basename for provenance display.
@@ -320,8 +357,13 @@ mod tests {
 
         scaffold(&out, "Family Genealogy", &metadata, false).unwrap();
 
-        assert!(out.join("config.toml").is_file());
-        assert!(out.join("static").join("media").is_dir());
+        assert!(out.join("zola.toml").is_file());
+        // Skeleton directories from `zola init`.
+        assert!(out.join("sass").is_dir());
+        assert!(out.join("themes").is_dir());
+        assert!(out.join("static").is_dir());
+        assert!(out.join("templates").is_dir());
+        // `static/media/` is created by `copy_media()`, not by scaffold.
         for category in CATEGORIES {
             assert!(out.join("content").join(category).is_dir());
         }
@@ -341,7 +383,7 @@ mod tests {
 
         scaffold(&out, "My Family", &metadata, false).unwrap();
 
-        let raw = fs::read_to_string(out.join("config.toml")).unwrap();
+        let raw = fs::read_to_string(out.join("zola.toml")).unwrap();
         let config: toml::Value = toml::from_str(&raw).unwrap();
         assert_eq!(config["title"].as_str(), Some("My Family"));
         assert_eq!(config["base_url"].as_str(), Some(""));
@@ -378,7 +420,7 @@ mod tests {
         let err = scaffold(&out, "T", &metadata, false).unwrap_err();
         assert!(matches!(err, Error::OutputDirExists { .. }));
         // Nothing was written.
-        assert!(!out.join("config.toml").exists());
+        assert!(!out.join("zola.toml").exists());
     }
 
     #[test]
@@ -394,7 +436,7 @@ mod tests {
 
         scaffold(&out, "T", &metadata, true).unwrap();
 
-        assert!(out.join("config.toml").is_file());
+        assert!(out.join("zola.toml").is_file());
         // Pre-existing files are overwritten in place, never deleted.
         assert!(out.join("stale.txt").is_file());
     }

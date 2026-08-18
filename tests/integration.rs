@@ -7,7 +7,7 @@
 //!    frontmatter matches the expected content.
 //! 2. **Idempotency** — running the tool twice with the same input and
 //!    output specification produces byte-identical output (modulo the
-//!    run-time `parsed_at` provenance timestamp in `config.toml`).
+//!    run-time `parsed_at` provenance timestamp in `zola.toml`).
 //! 3. **Bidirectional link invariant** — for every link on every generated
 //!    page there is a reciprocal "referenced by" entry on the target page,
 //!    and vice versa.
@@ -64,7 +64,7 @@ fn full_pipeline_generates_expected_person_page() {
     run_pipeline(tmp.path(), &[]);
 
     let out = tmp.path();
-    assert!(out.join("config.toml").is_file(), "config.toml missing");
+    assert!(out.join("zola.toml").is_file(), "zola.toml missing");
     assert!(
         out.join("static/media/harry_meowser.jpg").is_file(),
         "media file not copied into static/media/"
@@ -141,7 +141,7 @@ fn pipeline_output_is_idempotent() {
     run_pipeline(run_a.path(), &[]);
     run_pipeline(run_b.path(), &[]);
 
-    // Same set of output files, byte-identical content — except config.toml,
+    // Same set of output files, byte-identical content — except zola.toml,
     // whose `parsed_at` provenance timestamp legitimately differs per run.
     let files_a = all_files(run_a.path());
     let files_b = all_files(run_b.path());
@@ -153,16 +153,16 @@ fn pipeline_output_is_idempotent() {
         if bytes_a == bytes_b {
             continue;
         }
-        // The only permitted difference: the run-time timestamp in config.toml.
+        // The only permitted difference: the run-time timestamp in zola.toml.
         assert_eq!(
             rel.as_path(),
-            Path::new("config.toml"),
+            Path::new("zola.toml"),
             "output differs at {rel:?}"
         );
         assert_eq!(
             config_without_timestamp(&bytes_a),
             config_without_timestamp(&bytes_b),
-            "config.toml differs beyond the parsed_at timestamp"
+            "zola.toml differs beyond the parsed_at timestamp"
         );
     }
 }
@@ -186,10 +186,10 @@ fn all_files(root: &Path) -> Vec<PathBuf> {
     files
 }
 
-/// Parse config.toml bytes with the `parsed_at` value blanked, so two runs
+/// Parse zola.toml bytes with the `parsed_at` value blanked, so two runs
 /// can be compared structurally.
 fn config_without_timestamp(raw: &[u8]) -> toml::Value {
-    let raw_str = std::str::from_utf8(raw).expect("config.toml is valid UTF-8");
+    let raw_str = std::str::from_utf8(raw).expect("zola.toml is valid UTF-8");
     let mut config: toml::Value = toml::from_str(raw_str).unwrap();
     let generator = config
         .as_table_mut()

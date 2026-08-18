@@ -102,10 +102,7 @@ fn full_pipeline_smoke() {
         content.join("notes/_index.md").exists(),
         "notes index missing"
     );
-    assert!(
-        tmp.path().join("config.toml").exists(),
-        "config.toml missing"
-    );
+    assert!(tmp.path().join("zola.toml").exists(), "zola.toml missing");
     assert!(
         tmp.path().join("templates/person.html").exists(),
         "template missing"
