@@ -1,9 +1,12 @@
 //! Zola project scaffolding and media copying.
 //!
-//! Output-stage setup: creates the Zola project directory tree under the
-//! output directory, writes `config.toml` with generator provenance,
-//! writes the embedded templates from `crate::templates`, and copies media
-//! files referenced by the database into `static/media/`.
+//! Output-stage setup in two phases: first run `zola init --force` in the
+//! output directory to produce the canonical Zola skeleton (directory
+//! layout and `zola.toml` from the installed Zola version), then overlay
+//! our custom `zola.toml` (with generator provenance), the embedded
+//! templates from `crate::templates`, and the 8 content category
+//! directories. Media files referenced by the database are copied into
+//! `static/media/`.
 
 use std::collections::HashSet;
 use std::fs;

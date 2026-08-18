@@ -17,7 +17,7 @@ A Rust CLI tool that reads a Gramps XML file (`.gramps`) and produces a Zola sta
 | Link rendering | Tera templates render HTML `<a>` tags directly from `[extra.links]` / `[extra.referenced_by]` frontmatter | No link logic in Rust string formatting; Markdown body reserved for free-text content (note bodies) only |
 | Bidirectional links | Two-pass: parse → build reverse-index → generate | Ensures every `hlink` produces a reciprocal link on the target page |
 | Cross-reference storage | `ObjectRef { object_type, index }` — stable, `Copy`, lifetime-free index into typed `Vec`s | Avoids borrow-checker complexity of `HashMap<String, &Person>` references |
-| Zola project init | Generate `config.toml`, `content/`, `templates/`, `static/` programmatically | No CLI dependency on the `zola` binary for initialization; user runs `zola serve` / `zola build` after generation |
+| Zola project init | Run `zola init` to produce the canonical skeleton; overlay `zola.toml`, templates, and category content dirs | Canonical skeleton from installed Zola (auto-picks up `sass/`, `themes/`, future dirs); `zola` binary must be on `$PATH` at runtime (≥ 0.23.x) |
 | Error handling | Structured errors via `thiserror`; `anyhow` for top-level `main` convenience | Precise error messages with context; explicit handling of parse errors, missing cross-references, and I/O failures |
 | Logging | `log` + `env_logger`; `--verbose` flag controls verbosity | Standard Rust logging; Info = stage transitions, Debug = per-object processing, Trace = XML element details |
 | Output directory | Error if non-empty unless `--force` is passed | Prevents accidental overwrite of user data |
@@ -34,7 +34,7 @@ gramps_to_zola/
 │   ├── model.rs             # Data types for all 8 object categories + metadata
 │   ├── parser.rs            # Gramps XML → in-memory model
 │   ├── index.rs             # Cross-reference resolution & reverse-link building
-│   ├── zola_init.rs         # Zola project scaffolding (config.toml, templates, static/, dir structure)
+│   ├── zola_init.rs         # Zola project scaffolding: `zola init` + overlay (zola.toml, templates, content dirs, media copying)
 │   ├── generator/
 │   │   ├── mod.rs           # Generator dispatch + frontmatter serialization helpers
 │   │   ├── person.rs        # Person pages
@@ -349,11 +349,15 @@ Pages then use `forward` for outgoing links and `reverse` for "Referenced by" li
 
 ### 5. `zola_init.rs` — Zola Project Scaffolding
 
-Generates a complete, self-contained Zola project:
+Generates a complete, self-contained Zola project by running `zola init
+--force` in the output directory (canonical skeleton from the installed
+Zola version) and overlaying the custom config and content on top:
 
 ```
 <output_dir>/
-├── config.toml
+├── zola.toml
+├── sass/                   # from zola init skeleton
+├── themes/                 # from zola init skeleton
 ├── templates/
 │   ├── index.html          # Home page template
 │   ├── section.html        # Section index template (shared by all 8 categories)
@@ -399,7 +403,8 @@ Generates a complete, self-contained Zola project:
 
 All 10 templates follow the same skeleton; per-type variations are limited to the `<dl>` property list and which link categories appear.
 
-**config.toml** includes generator provenance:
+**zola.toml** (written over the `zola init` skeleton) includes generator
+provenance:
 
 ```toml
 base_url = ""
@@ -574,8 +579,9 @@ Each stage produces data that the next stage consumes with an explicit, document
     │             2. For each item, serialize [extra.properties] + [extra.links]
     │                + [extra.referenced_by] via toml crate ──► write {id}.md
     ▼
-[zola_init.rs] ─── write config.toml (with [extra.generator] provenance),
-    │               templates/*.html, static/ dir, copy media
+[zola_init.rs] ─── run `zola init --force` for the canonical skeleton,
+    │               then overlay zola.toml (with [extra.generator] provenance),
+    │               templates/*.html, content category dirs, copy media
     │
     ▼
 <output_dir>/   ◄── ready for `zola serve` / `zola build`
@@ -629,7 +635,7 @@ Rust's built-in `cargo test`. Dev-dependencies: `tempfile` (isolated output dire
 | `model.rs` | `GrampsDatabase::gramps_id()` returns correct IDs for every `ObjectType`; `ObjectRef` equality, `Copy`, `Hash` invariants |
 | `parser.rs` | Parse `minimal.gramps` → assert exact `GrampsDatabase` field values (handle, id, gender, ref lists); absent optional container → empty `Vec`; missing required field → `Error::MissingField` |
 | `index.rs` | Given a small manually-constructed `GrampsDatabase`: assert `by_handle` covers all objects; assert `forward`/`reverse` entries match expected (source, target, label); dangling handle → `IndexWarning` emitted, target excluded from maps |
-| `zola_init.rs` | Scaffold to a temp dir → assert directory tree matches expected (`config.toml`, `templates/*.html`, `content/*/_index.md`); assert `config.toml` contains provenance metadata |
+| `zola_init.rs` | Scaffold to a temp dir → assert directory tree matches expected (`zola.toml`, `templates/*.html`, `content/*/_index.md`); assert `zola.toml` contains provenance metadata |
 | `generator/*.rs` | For each type: generate a page for a single item → assert `.md` file contains correct `template =`, `title`, `[extra.properties]`, `[extra.links]`, `[extra.referenced_by]`; assert `_index.md` is sorted per the sort-key table |
 | `templates.rs` | Each template constant parses successfully with `tera::Tera::one_off()` (smoke test) |
 | `cli.rs` | `--force` flag behavior; `--verbose` flag parsing |
@@ -665,6 +671,12 @@ Rust's built-in `cargo test`. Dev-dependencies: `tempfile` (isolated output dire
 | `toml` | Frontmatter serialization (guaranteed valid TOML) | 0.8.x |
 | `chrono` | Parse timestamps for `ParseMetadata.parsed_at` | 0.4.x |
 
+### Runtime (binary)
+
+| Binary | Purpose | Minimum version |
+|---|---|---|
+| `zola` | Project skeleton creation via `zola init --force` | 0.23.x |
+
 ### Dev-Dependencies
 
 | Crate | Purpose | Target version |
@@ -685,7 +697,7 @@ Each step is one commit — a single testable unit. Follow the incremental-devel
 | 4 | `parser.rs` | `parse_file(path) -> Result<(GrampsDatabase, ParseMetadata)>`; configure `quick-xml` Reader; parse all 8 categories; handle missing optional fields; unit tests on fixtures | `feat: parse gramps xml into data model` |
 | 5 | `index.rs` | `build_index(&db) -> (ResolvedIndex, Vec<IndexWarning>)`; by_handle, forward, reverse maps; dangling ref detection; unit + property tests | `feat: resolve cross-references with reverse-link index` |
 | 6 | `templates.rs` | All 10 template string constants; smoke test that each parses with `tera::Tera::one_off()` | `feat: embed zola templates` |
-| 7 | `zola_init.rs` | `scaffold(dir, title, metadata, force) -> Result<()>`; create directory tree, write `config.toml` with provenance, write templates, create `static/media/`; `copy_media(db, source_path, dir) -> Result<()>` with path traversal protection; unit tests on temp dirs | `feat: scaffold zola project structure` |
+| 7 | `zola_init.rs` | `scaffold(dir, title, metadata, force) -> Result<()>`; run `zola init --force` for the canonical skeleton, overlay custom `zola.toml` with provenance, write templates, create content category dirs; remove stale `config.toml`; `copy_media(db, source_path, dir) -> Result<()>` with path traversal protection; unit tests on temp dirs | `feat: scaffold zola project structure` |
 | 8 | `generator/mod.rs` + `generator/home.rs` + `generator/person.rs` | Shared frontmatter serialization helpers (use `toml` crate); home page generator; person index + person item pages; integration test comparing generated `.md` against expected content | `feat: generate home and person pages` |
 | 9 | Remaining generators | `family.rs`, `event.rs`, `place.rs`, `source.rs`, `media.rs`, `repository.rs`, `note.rs` — one commit each (or grouped in pairs); each with its own integration test on `minimal.gramps` | Per type, e.g. `feat: generate family pages` |
 | 10 | `cli.rs` + `main.rs` | `Cli` struct with clap derive; `init_logging(verbose: u8)`; orchestration as shown in section 9; `--force` handling; integration test (binary exists, `--help` works) | `feat: wire cli and orchestration` |

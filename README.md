@@ -8,9 +8,14 @@ repositories, and notes.
 
 **Phase 1 scope: structure only.** Correct pages, correct links, correct
 indexes. Content styling, search, and rich media rendering are deferred to
-later phases. The tool only needs the `.gramps` file and the `zola` binary
-(used after generation, to build or serve the site); no Gramps installation
-is required.
+later phases. The tool uses `zola init` during generation (the `zola` binary
+must be on `$PATH`, ≥ 0.23.x) and the same binary to build or serve the
+resulting site; no Gramps installation is required.
+
+## Prerequisites
+
+- `zola` binary (≥ 0.23.x) on `$PATH` — used during generation for
+  project skeleton creation
 
 ## Quick start
 
@@ -67,6 +72,9 @@ gramps_to_zola --no-media family.gramps ./site
 - **Output directory safety:** the tool refuses to write into an output
   directory that exists and is non-empty unless `--force` is passed. It
   never deletes anything outside the output directory.
+- **Zola version:** `zola init` is run with `--force` inside the output
+  directory; the tool requires Zola ≥ 0.23.x (which produces `zola.toml`
+  instead of the older `config.toml`).
 - **Media files:** every media object's `src` path is resolved relative to
   the directory containing the `.gramps` file and copied into
   `static/media/`. Absolute paths and paths containing `..` segments are
@@ -77,14 +85,16 @@ gramps_to_zola --no-media family.gramps ./site
   pages — generation always completes.
 - **Idempotent output:** running the tool twice with the same input and
   output produces identical output (the only difference is the run-time
-  `parsed_at` timestamp recorded in `config.toml` provenance), so
+  `parsed_at` timestamp recorded in `zola.toml` provenance), so
   regenerating over an existing site is safe with `--force`.
 
 ## What gets generated
 
 ```
 <output_dir>/
-├── config.toml          # Zola config with [extra.generator] provenance
+├── zola.toml            # Zola config with [extra.generator] provenance
+├── sass/                # Empty (from zola init skeleton)
+├── themes/              # Empty (from zola init skeleton)
 ├── templates/           # 10 Tera templates (embedded in the binary)
 │   ├── index.html       #   Home page
 │   ├── section.html     #   Shared section index (all 8 categories)
@@ -163,7 +173,7 @@ ingestion, transformation, and output:
 [generator/]    for each object type:
     │              sorted _index.md + per-item {id}.md with TOML frontmatter
     ▼
-[zola_init.rs]  config.toml, templates/*.html, static/media/ + copied media
+[zola_init.rs]  zola init --force skeleton + overlay zola.toml, templates/*.html, content dirs, copied media
     │
     ▼
 <output_dir/>   ready for `zola serve` / `zola build`
@@ -176,7 +186,7 @@ ingestion, transformation, and output:
 | `src/index.rs` | Cross-reference resolution and reverse-link building |
 | `src/generator/` | Home page + per-type section indexes and item pages |
 | `src/templates.rs` | The 10 Tera templates, embedded as `const` strings |
-| `src/zola_init.rs` | Zola project scaffolding, `config.toml` provenance, media copying |
+| `src/zola_init.rs` | Zola project scaffolding: runs `zola init --force`, overlays custom `zola.toml`, templates, and content category dirs; media copying; path traversal protection |
 | `src/cli.rs` / `src/main.rs` | Argument parsing and pipeline orchestration |
 
 Cross-references are stored as `ObjectRef { object_type, index }` — a
