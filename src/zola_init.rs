@@ -141,7 +141,10 @@ fn ensure_zola_toml_present(output_dir: &Path) -> Result<(), Error> {
 /// `[extra.generator]` for the home page template.
 fn render_config(title: &str, metadata: &ParseMetadata) -> Result<String, Error> {
     let mut root = toml::map::Map::new();
-    root.insert("base_url".into(), toml::Value::String(String::new()));
+    // "/" is a valid local URL, so the generated site serves and builds
+    // out of the box. Users deploying under a subpath must set the real
+    // URL (e.g. https://user.github.io/repo/) in zola.toml themselves.
+    root.insert("base_url".into(), toml::Value::String("/".into()));
     root.insert("title".into(), toml::Value::String(title.to_string()));
     root.insert("compile_sass".into(), toml::Value::Boolean(false));
     root.insert("build_search_index".into(), toml::Value::Boolean(false));
@@ -414,7 +417,7 @@ mod tests {
         let raw = fs::read_to_string(out.join("zola.toml")).unwrap();
         let config: toml::Value = toml::from_str(&raw).unwrap();
         assert_eq!(config["title"].as_str(), Some("My Family"));
-        assert_eq!(config["base_url"].as_str(), Some(""));
+        assert_eq!(config["base_url"].as_str(), Some("/"));
         assert_eq!(config["compile_sass"].as_bool(), Some(false));
         assert_eq!(config["build_search_index"].as_bool(), Some(false));
 

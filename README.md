@@ -36,6 +36,12 @@ cd site && zola build
 `zola serve` prints a local URL (default `http://127.0.0.1:1111`) — open it
 in a browser to browse the generated site.
 
+The generated `zola.toml` sets `base_url = "/"`, which works for `zola
+serve` and for deployments at a domain root. If you deploy under a
+subpath (e.g. GitHub Pages at `https://user.github.io/repo/`), set the
+real URL in `zola.toml` before building — Zola requires a non-empty
+`base_url`.
+
 ## Usage
 
 ```
