@@ -227,10 +227,14 @@ fn source_file_name(metadata: &ParseMetadata) -> String {
 /// Copy every media file referenced by the database into
 /// `static/media/` under `output_dir`.
 ///
-/// Media `src` paths are resolved relative to the directory containing
-/// `source_file`. Absolute paths, paths containing `..` segments, missing
-/// files, directories, and paths that canonicalize outside the source
-/// directory are skipped with a warning and never halt generation.
+/// Relative `src` paths are project-relative: they resolve against the
+/// directory containing `source_file` and must stay inside it (`..`
+/// components and canonical escapes outside the source directory are
+/// rejected). Absolute `src` paths are an explicit, user-declared location
+/// outside the source tree — real Gramps exports record media this way —
+/// and are copied when the file exists and is readable. Paths that resolve
+/// to a directory, into the site's own `static/media/`, or that do not
+/// exist are skipped with a warning and never halt generation.
 pub fn copy_media(db: &GrampsDatabase, source_file: &Path, output_dir: &Path) -> Result<(), Error> {
     let source_dir = match source_file.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
@@ -239,6 +243,10 @@ pub fn copy_media(db: &GrampsDatabase, source_file: &Path, output_dir: &Path) ->
     let source_canonical = fs::canonicalize(&source_dir)?;
     let target_dir = output_dir.join("static").join("media");
     fs::create_dir_all(&target_dir)?;
+    // Canonicalize so the self-copy guard in `copy_one_media` also matches
+    // when the output directory is reached through a symlink (e.g. /tmp on
+    // macOS).
+    let target_dir = fs::canonicalize(&target_dir)?;
 
     let mut used_names: HashSet<String> = HashSet::new();
     for media in &db.media_objects {
@@ -265,6 +273,19 @@ pub fn copy_media(db: &GrampsDatabase, source_file: &Path, output_dir: &Path) ->
 
 /// Copy one media file. Returns the target path on success, `None` when the
 /// source is skipped (already warned about).
+///
+/// The path policy is deliberately asymmetric:
+///
+/// - **Relative paths are project-relative and stay sandboxed:** they
+///   resolve against `source_dir`, `..` components are rejected, and the
+///   canonical target must remain inside `source_canonical`.
+/// - **Absolute paths are an explicit, user-declared location outside the
+///   source tree** (real Gramps exports write them); the file is copied
+///   when it exists and is readable.
+///
+/// Both branches are subject to the shared checks below: directories, and
+/// (absolute or relative) paths resolving into the site's own
+/// `static/media/` directory (the self-copy guard), are skipped.
 fn copy_one_media(
     media: &MediaObject,
     source_dir: &Path,
@@ -276,33 +297,50 @@ fn copy_one_media(
         warn!("Media {} has an empty path; skipping", media.gramps_id);
         return Ok(None);
     }
-    if rel.is_absolute() {
-        warn!(
-            "Media {} path '{}' is absolute; skipping (path traversal guard)",
-            media.gramps_id, media.path
-        );
-        return Ok(None);
-    }
-    if rel.components().any(|c| matches!(c, Component::ParentDir)) {
-        warn!(
-            "Media {} path '{}' contains '..'; skipping (path traversal guard)",
-            media.gramps_id, media.path
-        );
-        return Ok(None);
-    }
 
-    let resolved = source_dir.join(rel);
-    let canonical = match fs::canonicalize(&resolved) {
-        Ok(canonical) => canonical,
-        Err(_) => {
+    // Resolve the source. Absolute paths bypass the source-dir sandbox;
+    // relative paths resolve against `source_dir` and must stay inside it.
+    let canonical = if rel.is_absolute() {
+        match fs::canonicalize(rel) {
+            Ok(canonical) => canonical,
+            Err(_) => {
+                warn!(
+                    "Media {} source file '{}' not found; skipping",
+                    media.gramps_id, media.path
+                );
+                return Ok(None);
+            }
+        }
+    } else {
+        if rel.components().any(|c| matches!(c, Component::ParentDir)) {
             warn!(
-                "Media {} source file '{}' not found; skipping",
-                media.gramps_id,
-                resolved.display()
+                "Media {} path '{}' contains '..'; skipping (path traversal guard)",
+                media.gramps_id, media.path
             );
             return Ok(None);
         }
+        let resolved = source_dir.join(rel);
+        let canonical = match fs::canonicalize(&resolved) {
+            Ok(canonical) => canonical,
+            Err(_) => {
+                warn!(
+                    "Media {} source file '{}' not found; skipping",
+                    media.gramps_id,
+                    resolved.display()
+                );
+                return Ok(None);
+            }
+        };
+        if !canonical.starts_with(source_canonical) {
+            warn!(
+                "Media {} path '{}' resolves outside the source directory; skipping",
+                media.gramps_id, media.path
+            );
+            return Ok(None);
+        }
+        canonical
     };
+
     if canonical.is_dir() {
         warn!(
             "Media {} path '{}' resolves to a directory; skipping",
@@ -310,9 +348,9 @@ fn copy_one_media(
         );
         return Ok(None);
     }
-    if !canonical.starts_with(source_canonical) {
+    if canonical.starts_with(target_dir) {
         warn!(
-            "Media {} path '{}' resolves outside the source directory; skipping",
+            "Media {} path '{}' resolves inside the output media directory; skipping (self-copy guard)",
             media.gramps_id, media.path
         );
         return Ok(None);
@@ -514,13 +552,22 @@ mod tests {
     }
 
     /// A database with media objects covering valid, nested, missing,
-    /// traversal, absolute, and symlinked paths.
-    fn media_db(src_dir: &Path) -> (GrampsDatabase, std::path::PathBuf) {
+    /// traversal, absolute (existing and nonexistent), and symlinked paths.
+    /// Returns `(db, outside, abs_photo)` — the path outside the source dir
+    /// behind the symlink, and an existing absolute file expected to be
+    /// copied.
+    fn media_db(src_dir: &Path) -> (GrampsDatabase, std::path::PathBuf, std::path::PathBuf) {
         fs::create_dir_all(src_dir.join("sub")).unwrap();
         fs::write(src_dir.join("photo.jpg"), b"jpeg").unwrap();
         fs::write(src_dir.join("sub").join("nested.png"), b"png").unwrap();
         let outside = src_dir.parent().unwrap().join("outside.txt");
         fs::write(&outside, b"secret").unwrap();
+        // An existing absolute file outside the source tree (copied under
+        // the absolute-path policy).
+        let abs_photo = src_dir.parent().unwrap().join("absolute_photo.jpg");
+        fs::write(&abs_photo, b"abs").unwrap();
+        // A nonexistent absolute path (its directory is never created).
+        let absent_abs = src_dir.join("never").join("absent.png");
         #[cfg(unix)]
         std::os::unix::fs::symlink(&outside, src_dir.join("link.jpg")).unwrap();
 
@@ -553,7 +600,7 @@ mod tests {
                 MediaObject {
                     handle: "h4".into(),
                     gramps_id: "M0003".into(),
-                    path: "/etc/passwd".into(),
+                    path: absent_abs.display().to_string(),
                     mime: None,
                     description: None,
                     note_refs: vec![],
@@ -574,17 +621,25 @@ mod tests {
                     description: None,
                     note_refs: vec![],
                 },
+                MediaObject {
+                    handle: "h7".into(),
+                    gramps_id: "M0006".into(),
+                    path: abs_photo.display().to_string(),
+                    mime: None,
+                    description: None,
+                    note_refs: vec![],
+                },
             ],
             ..GrampsDatabase::new()
         };
-        (db, outside)
+        (db, outside, abs_photo)
     }
 
     #[test]
     fn copy_media_copies_valid_files_and_skips_unsafe_ones() {
         let tmp = tempfile::tempdir().unwrap();
         let src_dir = tmp.path().join("src");
-        let (db, outside) = media_db(&src_dir);
+        let (db, outside, abs_photo) = media_db(&src_dir);
 
         let out = tmp.path().join("site");
         let source_file = src_dir.join("family.gramps");
@@ -593,12 +648,140 @@ mod tests {
         let media_dir = out.join("static").join("media");
         assert_eq!(fs::read(media_dir.join("photo.jpg")).unwrap(), b"jpeg");
         assert_eq!(fs::read(media_dir.join("nested.png")).unwrap(), b"png");
+        // Existing absolute files are now copied.
+        assert_eq!(
+            fs::read(media_dir.join("absolute_photo.jpg")).unwrap(),
+            b"abs"
+        );
         assert!(!media_dir.join("escape.txt").exists());
-        assert!(!media_dir.join("passwd").exists());
+        assert!(!media_dir.join("absent.png").exists());
         assert!(!media_dir.join("missing.jpg").exists());
         #[cfg(unix)]
         assert!(!media_dir.join("link.jpg").exists());
-        // The file outside the source directory is untouched.
+        // The files outside the source directory stay untouched.
         assert_eq!(fs::read(&outside).unwrap(), b"secret");
+        assert_eq!(fs::read(&abs_photo).unwrap(), b"abs");
+    }
+
+    #[test]
+    fn copy_media_copies_absolute_existing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        let abs_photo = tmp.path().join("photo.jpg");
+        fs::write(&abs_photo, b"abs").unwrap();
+
+        let db = GrampsDatabase {
+            media_objects: vec![MediaObject {
+                handle: "h1".into(),
+                gramps_id: "M0000".into(),
+                path: abs_photo.display().to_string(),
+                mime: None,
+                description: None,
+                note_refs: vec![],
+            }],
+            ..GrampsDatabase::new()
+        };
+
+        let out = tmp.path().join("site");
+        let source_file = src_dir.join("family.gramps");
+        copy_media(&db, &source_file, &out).unwrap();
+
+        assert_eq!(
+            fs::read(out.join("static").join("media").join("photo.jpg")).unwrap(),
+            b"abs"
+        );
+    }
+
+    #[test]
+    fn copy_media_skips_nonexistent_absolute_path() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        // An absolute path that is guaranteed not to exist (the
+        // intermediate directory is never created).
+        let missing = tmp.path().join("no-such-dir").join("photo.png");
+
+        let db = GrampsDatabase {
+            media_objects: vec![MediaObject {
+                handle: "h1".into(),
+                gramps_id: "M0000".into(),
+                path: missing.display().to_string(),
+                mime: None,
+                description: None,
+                note_refs: vec![],
+            }],
+            ..GrampsDatabase::new()
+        };
+
+        let out = tmp.path().join("site");
+        let source_file = src_dir.join("family.gramps");
+        copy_media(&db, &source_file, &out).unwrap();
+
+        // Skipped with a warning: the media directory exists (created by
+        // copy_media) but stays empty.
+        let media_dir = out.join("static").join("media");
+        assert!(media_dir.is_dir());
+        assert_eq!(fs::read_dir(&media_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn copy_media_still_skips_parent_dir_relative() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+
+        let db = GrampsDatabase {
+            media_objects: vec![MediaObject {
+                handle: "h1".into(),
+                gramps_id: "M0000".into(),
+                path: "../escape.txt".into(),
+                mime: None,
+                description: None,
+                note_refs: vec![],
+            }],
+            ..GrampsDatabase::new()
+        };
+
+        let out = tmp.path().join("site");
+        let source_file = src_dir.join("family.gramps");
+        copy_media(&db, &source_file, &out).unwrap();
+
+        // The traversal guard still rejects relative `..` segments.
+        let media_dir = out.join("static").join("media");
+        assert!(media_dir.is_dir());
+        assert_eq!(fs::read_dir(&media_dir).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn copy_media_skips_path_inside_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        fs::create_dir_all(&src_dir).unwrap();
+        // A file already sitting in the site's own media directory.
+        let out = tmp.path().join("site");
+        let media_dir = out.join("static").join("media");
+        fs::create_dir_all(&media_dir).unwrap();
+        let inside = media_dir.join("already.png");
+        fs::write(&inside, b"original").unwrap();
+
+        let db = GrampsDatabase {
+            media_objects: vec![MediaObject {
+                handle: "h1".into(),
+                gramps_id: "M0000".into(),
+                path: inside.display().to_string(),
+                mime: None,
+                description: None,
+                note_refs: vec![],
+            }],
+            ..GrampsDatabase::new()
+        };
+
+        let source_file = src_dir.join("family.gramps");
+        copy_media(&db, &source_file, &out).unwrap();
+
+        // Self-copy hazard guard: nothing was copied, the original stays.
+        assert_eq!(fs::read(&inside).unwrap(), b"original");
+        assert_eq!(fs::read_dir(&media_dir).unwrap().count(), 1);
     }
 }

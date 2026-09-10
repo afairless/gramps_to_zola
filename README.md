@@ -81,11 +81,18 @@ gramps_to_zola --no-media family.gramps ./site
 - **Zola version:** `zola init` is run with `--force` inside the output
   directory; the tool requires Zola ≥ 0.23.x (which produces `zola.toml`
   instead of the older `config.toml`).
-- **Media files:** every media object's `src` path is resolved relative to
-  the directory containing the `.gramps` file and copied into
-  `static/media/`. Absolute paths and paths containing `..` segments are
-  rejected (path-traversal guard); missing files are skipped with a warning
-  and never halt generation.
+- **Media files:** relative `src` paths are resolved against the
+  directory containing the `.gramps` file and copied into
+  `static/media/` (`..` segments and paths escaping that directory are
+  rejected). Absolute `src` paths are also copied when the file exists
+  and is readable — real Gramps exports record media as absolute paths,
+  so this is what makes images actually reach the site. This is the
+  tool author's explicit trust-model relaxation for the local-files use
+  case: the `.gramps` file declares which local files the generated site
+  may publish, so the tool should only be run on `.gramps` files you
+  trust. Paths resolving into the site's own `static/media/` directory,
+  directories, and missing files are skipped with a warning and never
+  halt generation.
 - **Dangling references:** a cross-reference that points to a non-existent
   handle is logged as a warning and simply omitted from the generated
   pages — generation always completes.
