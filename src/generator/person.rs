@@ -1,34 +1,10 @@
 //! Person page generation: section index + item pages.
 
 use crate::error::Error;
+use crate::generator::name::{display_name, sort_key};
 use crate::generator::{Generator, links_table, properties_table};
 use crate::index::ResolvedIndex;
-use crate::model::{Event, EventRef, Gender, GrampsDatabase, ObjectRef, Person};
-
-/// Sort key for the people index: surname, first name, gramps ID.
-/// All comparisons are case-insensitive.
-fn sort_key(person: &Person) -> (String, String, String) {
-    let name = person.names.first();
-    let surname = name
-        .and_then(|n| n.surname.as_deref())
-        .unwrap_or_default()
-        .to_lowercase();
-    let first_name = name
-        .and_then(|n| n.first_name.as_deref())
-        .unwrap_or_default()
-        .to_lowercase();
-    (surname, first_name, person.gramps_id.to_lowercase())
-}
-
-/// Display name: the first name's `display_name`, or the gramps ID when
-/// the person has no names.
-fn display_name(person: &Person) -> &str {
-    person
-        .names
-        .first()
-        .map(|n| n.display_name.as_str())
-        .unwrap_or(&person.gramps_id)
-}
+use crate::model::{Event, EventRef, Gender, GrampsDatabase, Name, ObjectRef, Person};
 
 /// Find the first event of the given type among `event_refs`, ignoring
 /// unresolved (dangling) handles.
@@ -64,17 +40,51 @@ fn event_when_where(db: &GrampsDatabase, idx: &ResolvedIndex, event: &Event) -> 
     }
 }
 
-/// All names with type labels, joined for the properties list.
+/// All names with type labels, full parts and the display name, joined
+/// for the properties list — e.g. `"Birth Name: Harry (Hazza) Meowser Jr."`.
+/// Surfaces `call_name`, `suffix`, and `title` on every name.
 fn names_display(person: &Person) -> String {
     person
         .names
         .iter()
-        .map(|name| {
-            let label = name.name_type.as_deref().unwrap_or("Name");
-            format!("{label}: {}", name.display_name)
-        })
+        .map(render_one_name)
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+/// Render one name with its type label and its full parts.
+fn render_one_name(name: &Name) -> String {
+    let label = name
+        .name_type
+        .as_deref()
+        .filter(|label| !label.is_empty())
+        .unwrap_or("Name");
+    // Full name parts in short-name order — title, first, call name in
+    // parens, surname, suffix — e.g. "Harry (Hazza) Meowser Jr.". Parts
+    // that are absent are omitted; a name with no parts falls back to the
+    // parsed display name (e.g. "Cher").
+    let mut pieces: Vec<String> = Vec::new();
+    if let Some(title) = name.title.as_deref().filter(|s| !s.is_empty()) {
+        pieces.push(title.to_string());
+    }
+    if let Some(first) = name.first_name.as_deref().filter(|s| !s.is_empty()) {
+        pieces.push(first.to_string());
+    }
+    if let Some(call) = name.call_name.as_deref().filter(|s| !s.is_empty()) {
+        pieces.push(format!("({call})"));
+    }
+    if let Some(surname) = name.surname.as_deref().filter(|s| !s.is_empty()) {
+        pieces.push(surname.to_string());
+    }
+    if let Some(suffix) = name.suffix.as_deref().filter(|s| !s.is_empty()) {
+        pieces.push(suffix.to_string());
+    }
+    let rendered = if pieces.is_empty() {
+        name.display_name.clone()
+    } else {
+        pieces.join(" ")
+    };
+    format!("{label}: {rendered}")
 }
 
 /// Build the `[extra]` TOML table for one person page.
@@ -167,8 +177,9 @@ mod tests {
     use super::*;
     use crate::model::{DateVal, Name};
 
-    /// A small database: two people, a birth event for one of them, and a
-    /// family in which one person is a child.
+    /// A small database: three people, a birth event for one of them, and
+    /// a family in which one person is a child. The third person carries
+    /// two names (Birth Name + Married Name) with extras.
     fn sample_db() -> GrampsDatabase {
         let mut db = GrampsDatabase::new();
         db.people.push(Person {
@@ -208,6 +219,36 @@ mod tests {
                 role: Some("Primary".into()),
             }],
             child_of: vec!["f1".into()],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.people.push(Person {
+            handle: "p4".into(),
+            gramps_id: "I0002".into(),
+            gender: Gender::Female,
+            names: vec![
+                Name {
+                    name_type: Some("Birth Name".into()),
+                    first_name: Some("Anna".into()),
+                    surname: Some("Powers".into()),
+                    call_name: Some("Annie".into()),
+                    suffix: None,
+                    title: None,
+                    display_name: "Anna Powers".into(),
+                },
+                Name {
+                    name_type: Some("Married Name".into()),
+                    first_name: Some("Anna".into()),
+                    surname: Some("Furball".into()),
+                    call_name: None,
+                    suffix: Some("Jr.".into()),
+                    title: None,
+                    display_name: "Anna Furball".into(),
+                },
+            ],
+            event_refs: vec![],
+            child_of: vec![],
             parent_in: vec![],
             note_refs: vec![],
             media_refs: vec![],
@@ -273,6 +314,104 @@ mod tests {
             "same surname sorts by gramps ID"
         );
         assert_eq!(lines[1], "- [Molly Meowser (I0001)](/people/i0001/)");
+        assert_eq!(
+            lines[2], "- [Anna Powers (I0002)](/people/i0002/)",
+            "later surname sorts after Meowser"
+        );
+    }
+
+    #[test]
+    fn person_page_prefers_birth_name_for_title_and_index() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Anna has both a Birth Name and a Married Name; the Birth Name
+        // must win for both the page title and the people index line.
+        let front = frontmatter_of(&g, "content/people/i0002.md");
+        assert_eq!(
+            front["title"].as_str(),
+            Some("Anna Powers"),
+            "title comes from the Birth Name"
+        );
+
+        let raw = std::fs::read_to_string(tmp.path().join("content/people/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        assert!(
+            markdown
+                .lines()
+                .any(|line| { line == "- [Anna Powers (I0002)](/people/i0002/)" }),
+            "index uses the Birth Name"
+        );
+    }
+
+    #[test]
+    fn person_page_lists_all_names_with_types_and_extras() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Every name is listed with its type label; the call name (Annie)
+        // and suffix (Jr.) surface inside the rendered parts.
+        let front = frontmatter_of(&g, "content/people/i0002.md");
+        let names = front["extra"]["properties"]["Names"].as_str().unwrap();
+        assert_eq!(
+            names,
+            "Birth Name: Anna (Annie) Powers; Married Name: Anna Furball Jr."
+        );
+    }
+
+    #[test]
+    fn person_without_birth_name_uses_first_name() {
+        let mut db = GrampsDatabase::new();
+        db.people.push(Person {
+            handle: "p5".into(),
+            gramps_id: "I0003".into(),
+            gender: Gender::Female,
+            names: vec![
+                Name {
+                    name_type: Some("Nickname".into()),
+                    first_name: Some("Dolly".into()),
+                    surname: Some("Meowser".into()),
+                    call_name: Some("Dot".into()),
+                    suffix: None,
+                    title: None,
+                    display_name: "Dolly Meowser".into(),
+                },
+                Name {
+                    name_type: Some("Married Name".into()),
+                    first_name: Some("Dolly".into()),
+                    surname: Some("Jones".into()),
+                    call_name: None,
+                    suffix: None,
+                    title: None,
+                    display_name: "Dolly Jones".into(),
+                },
+            ],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // No "Birth Name" in the list, so names[0] stays canonical.
+        let front = frontmatter_of(&g, "content/people/i0003.md");
+        assert_eq!(front["title"].as_str(), Some("Dolly Meowser"));
+        let raw = std::fs::read_to_string(tmp.path().join("content/people/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        assert!(markdown.contains("- [Dolly Meowser (I0003)](/people/i0003/)"));
     }
 
     #[test]

@@ -17,6 +17,7 @@ pub mod event;
 pub mod family;
 pub mod home;
 pub mod media;
+pub mod name;
 pub mod note;
 pub mod person;
 pub mod place;
