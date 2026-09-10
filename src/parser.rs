@@ -1098,7 +1098,7 @@ impl NameBuilder {
             .or_else(|| get_attr(e, b"sort"))
             .unwrap_or_default();
         Self {
-            name_type: None,
+            name_type: get_attr(e, b"type"),
             first_name: None,
             surname: None,
             call_name: None,
@@ -1113,6 +1113,18 @@ impl NameBuilder {
     }
 
     fn build(self) -> Name {
+        // Real Gramps exports often omit the display/sort attributes; fall
+        // back to a joined "First Surname" so no name renders blank.
+        let display_name = if self.display_name.is_empty() {
+            [self.first_name.as_deref(), self.surname.as_deref()]
+                .into_iter()
+                .flatten()
+                .filter(|part| !part.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        } else {
+            self.display_name
+        };
         Name {
             name_type: self.name_type,
             first_name: self.first_name,
@@ -1120,7 +1132,7 @@ impl NameBuilder {
             call_name: self.call_name,
             suffix: self.suffix,
             title: self.title,
-            display_name: self.display_name,
+            display_name,
         }
     }
 }
@@ -1363,5 +1375,84 @@ mod tests {
         assert_eq!(db.families.len(), 1, "expected 1 family");
         // DTD says rel? (zero or one); a family with no rel should have empty rel_type
         assert_eq!(db.families[0].rel_type, "", "rel_type should be empty");
+    }
+
+    // -----------------------------------------------------------------------
+    // Name display fallback + type attribute
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn name_without_display_attr_falls_back_to_first_surname() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <name type="Birth Name">
+        <first>Harry</first>
+        <surname>Meowser</surname>
+      </name>
+    </person>
+  </people>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.people.len(), 1);
+        assert_eq!(db.people[0].names[0].display_name, "Harry Meowser");
+    }
+
+    #[test]
+    fn name_type_attribute_is_parsed() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <name type="Birth Name">
+        <first>Harry</first>
+        <surname>Meowser</surname>
+      </name>
+    </person>
+  </people>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(
+            db.people[0].names[0].name_type.as_deref(),
+            Some("Birth Name")
+        );
+    }
+
+    #[test]
+    fn name_with_display_attr_prefers_attr() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <name display="H. M.">
+        <first>Harry</first>
+        <surname>Meowser</surname>
+      </name>
+    </person>
+  </people>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.people[0].names[0].display_name, "H. M.");
+    }
+
+    #[test]
+    fn name_fallback_joins_only_first_or_only_surname() {
+        let xml_first = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <name>
+        <first>Cher</first>
+      </name>
+    </person>
+  </people>
+</database>"#;
+
+        let db = parse_xml_str(xml_first);
+        assert_eq!(db.people[0].names[0].display_name, "Cher");
     }
 }
