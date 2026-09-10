@@ -141,6 +141,26 @@ fn full_pipeline_generates_timeline_page() {
 }
 
 #[test]
+fn full_pipeline_generates_search_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let search_path = tmp.path().join("content/search.md");
+    assert!(search_path.is_file(), "search page missing");
+
+    let front = frontmatter(&search_path);
+    assert_eq!(front["title"].as_str(), Some("Search"));
+    assert_eq!(front["template"].as_str(), Some("search.html"));
+    // The search page must never match itself in its own results.
+    assert_eq!(front["searchable"].as_bool(), Some(false));
+
+    // The body is empty: the search UI lives entirely in the template.
+    let raw = fs::read_to_string(&search_path).unwrap();
+    let body = raw.split_once("\n+++\n").unwrap().1;
+    assert_eq!(body, "");
+}
+
+#[test]
 fn full_pipeline_generates_note_page_with_body() {
     let tmp = tempfile::tempdir().unwrap();
     run_pipeline(tmp.path(), &[]);

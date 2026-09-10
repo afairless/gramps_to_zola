@@ -596,10 +596,78 @@ pub const NOTE_HTML: &str = r#"<!DOCTYPE html>
 </html>"#;
 
 // ---------------------------------------------------------------------------
+// search.html — Search page
+// ---------------------------------------------------------------------------
+
+/// Search page template.
+///
+/// A text input plus the standard Zola search JavaScript: fetch the
+/// search index (emitted at build time because `build_search_index` is
+/// true), filter by title/content, and render result links as a list.
+/// The page itself is generated with `searchable = false`, so it never
+/// matches itself and pollutes its own results.
+///
+/// The index is `search_index.en.json` (Zola's `fuse_json` format: a
+/// plain array of `{ url, title, body }` documents) — the file name and
+/// field names are pinned to the installed Zola 0.23.x output, not the
+/// `search-index.json` name older docs use.
+///
+/// The JS is plain text to Tera: only `{{ }}` / `{% %}` are template
+/// syntax, so `fetch('/search_index.en.json')` and the `{ url, title,
+/// body }` object literals pass through untouched.
+pub const SEARCH_HTML: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ page.title }} — {{ config.title }}</title>
+</head>
+<body>
+  <main>
+    <nav class="breadcrumb">
+      <a href="/">Home</a> · {{ page.title }}
+    </nav>
+    <h1>{{ page.title }}</h1>
+    <input type="search" id="search-input" placeholder="Search people, places, events…" autofocus>
+    <ul id="search-results"></ul>
+    <script>
+      const input = document.getElementById('search-input');
+      const results = document.getElementById('search-results');
+      let index = [];
+
+      fetch('/search_index.en.json')
+        .then((response) => response.json())
+        .then((data) => { index = data; });
+
+      input.addEventListener('input', () => {
+        const query = input.value.trim().toLowerCase();
+        results.innerHTML = '';
+        if (query.length === 0) {
+          return;
+        }
+        for (const entry of index) {
+          const title = (entry.title || '').toLowerCase();
+          const body = (entry.body || '').toLowerCase();
+          if (title.includes(query) || body.includes(query)) {
+            const li = document.createElement('li');
+            const a = document.createElement('a');
+            a.href = entry.url;
+            a.textContent = entry.title;
+            li.appendChild(a);
+            results.appendChild(li);
+          }
+        }
+      });
+    </script>
+  </main>
+</body>
+</html>"#;
+
+// ---------------------------------------------------------------------------
 // Template registry
 // ---------------------------------------------------------------------------
 
-/// All 10 templates as `(file_name, content)` pairs.
+/// All 11 templates as `(file_name, content)` pairs.
 ///
 /// Used by `crate::zola_init` to write templates during scaffolding.
 pub const TEMPLATES: &[(&str, &str)] = &[
@@ -613,6 +681,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("media.html", MEDIA_HTML),
     ("repository.html", REPOSITORY_HTML),
     ("note.html", NOTE_HTML),
+    ("search.html", SEARCH_HTML),
 ];
 
 // ---------------------------------------------------------------------------
@@ -701,7 +770,7 @@ mod tests {
     #[test]
     fn every_template_parses_and_renders() {
         let ctx = context();
-        assert_eq!(TEMPLATES.len(), 10, "expected exactly 10 templates");
+        assert_eq!(TEMPLATES.len(), 11, "expected exactly 11 templates");
 
         for (name, template) in TEMPLATES {
             let rendered = tera::Tera::one_off(template, &ctx, true)

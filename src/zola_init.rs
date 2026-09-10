@@ -147,7 +147,9 @@ fn render_config(title: &str, metadata: &ParseMetadata) -> Result<String, Error>
     root.insert("base_url".into(), toml::Value::String("/".into()));
     root.insert("title".into(), toml::Value::String(title.to_string()));
     root.insert("compile_sass".into(), toml::Value::Boolean(false));
-    root.insert("build_search_index".into(), toml::Value::Boolean(false));
+    // Zola emits `search-index.json` at build time; the search page
+    // (`content/search.md`, template `search.html`) fetches and filters it.
+    root.insert("build_search_index".into(), toml::Value::Boolean(true));
 
     let mut counts = toml::map::Map::new();
     counts.insert(
@@ -479,7 +481,7 @@ mod tests {
         assert_eq!(config["title"].as_str(), Some("My Family"));
         assert_eq!(config["base_url"].as_str(), Some("/"));
         assert_eq!(config["compile_sass"].as_bool(), Some(false));
-        assert_eq!(config["build_search_index"].as_bool(), Some(false));
+        assert_eq!(config["build_search_index"].as_bool(), Some(true));
 
         let generator = &config["extra"]["generator"];
         assert_eq!(generator["tool"].as_str(), Some("gramps_to_zola"));

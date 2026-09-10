@@ -22,6 +22,7 @@ pub mod note;
 pub mod person;
 pub mod place;
 pub mod repository;
+pub mod search;
 pub mod source;
 pub mod timeline;
 
@@ -137,6 +138,11 @@ impl<'a> Generator<'a> {
         timeline::generate(self)
     }
 
+    /// Generate the search page (`content/search.md`).
+    pub fn generate_search(&self) -> Result<(), Error> {
+        search::generate(self)
+    }
+
     /// Write a Markdown page with TOML frontmatter at `path`.
     ///
     /// `extra` becomes the `[extra]` table; all custom fields live there so
@@ -149,12 +155,31 @@ impl<'a> Generator<'a> {
         extra: Option<toml::Value>,
         body: &str,
     ) -> Result<(), Error> {
+        self.write_page_with_frontmatter(path, title, template_name, extra, &[], body)
+    }
+
+    /// Write a Markdown page with TOML frontmatter at `path`, allowing
+    /// additional top-level frontmatter keys beyond `title`/`template`/
+    /// `extra` — e.g. `searchable = false` for the search page, which must
+    /// never match itself in its own results.
+    pub fn write_page_with_frontmatter(
+        &self,
+        path: &Path,
+        title: &str,
+        template_name: &str,
+        extra: Option<toml::Value>,
+        extra_keys: &[(&str, toml::Value)],
+        body: &str,
+    ) -> Result<(), Error> {
         let mut front = toml::map::Map::new();
         front.insert("title".into(), toml::Value::String(title.to_string()));
         front.insert(
             "template".into(),
             toml::Value::String(template_name.to_string()),
         );
+        for (key, value) in extra_keys {
+            front.insert(key.to_string(), value.clone());
+        }
         if let Some(extra) = extra {
             front.insert("extra".into(), extra);
         }
