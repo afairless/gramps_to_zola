@@ -3,7 +3,7 @@
 use crate::error::Error;
 use crate::generator::{Generator, links_table, properties_table};
 use crate::index::ResolvedIndex;
-use crate::model::{Family, GrampsDatabase, ObjectRef};
+use crate::model::{ChildRef, Family, GrampsDatabase, ObjectRef};
 
 /// Sort key for the families index: gramps ID (case-insensitive).
 fn sort_key(family: &Family) -> String {
@@ -31,6 +31,41 @@ fn person_display_for_handle(db: &GrampsDatabase, idx: &ResolvedIndex, handle: &
         .to_string()
 }
 
+/// Combine a child's `father_rel` / `mother_rel` into one display string.
+///
+/// * both present **and equal** → render the single label once (e.g.
+///   `"Adopted"` for an adopted/adopted child)
+/// * both present and differing → `"father: X, mother: Y"`
+/// * either missing → `None`, so the caller can omit `rel` from the row
+fn child_rel_text(father_rel: &Option<String>, mother_rel: &Option<String>) -> Option<String> {
+    match (father_rel.as_deref(), mother_rel.as_deref()) {
+        (Some(father), Some(mother)) if father == mother => Some(father.to_string()),
+        (Some(father), Some(mother)) => Some(format!("father: {father}, mother: {mother}")),
+        _ => None,
+    }
+}
+
+/// Build one `{ id, label, rel, url }` row for a resolved child reference.
+/// Dangling (unresolvable) handles are skipped, mirroring the former
+/// `Children` property filter.
+fn child_row(g: &Generator, child_ref: &ChildRef) -> Option<toml::Value> {
+    let id = gramps_id_for_handle(g.db, g.idx, &child_ref.handle)?;
+    let mut row = toml::map::Map::new();
+    row.insert("id".into(), toml::Value::String(id.clone()));
+    row.insert(
+        "label".into(),
+        toml::Value::String(person_display_for_handle(g.db, g.idx, &child_ref.handle)),
+    );
+    if let Some(rel) = child_rel_text(&child_ref.father_rel, &child_ref.mother_rel) {
+        row.insert("rel".into(), toml::Value::String(rel));
+    }
+    row.insert(
+        "url".into(),
+        toml::Value::String(format!("/people/{}/", g.slug(&id))),
+    );
+    Some(toml::Value::Table(row))
+}
+
 /// Build the `[extra]` TOML table for one family page.
 fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Value {
     let obj_ref = ObjectRef::family(family_index);
@@ -50,17 +85,6 @@ fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Va
             props.push(("Mother", id));
         }
     }
-    if !family.child_refs.is_empty() {
-        let children: Vec<String> = family
-            .child_refs
-            .iter()
-            .filter_map(|cr| gramps_id_for_handle(g.db, g.idx, &cr.handle))
-            .collect();
-        if !children.is_empty() {
-            props.push(("Children", children.join(", ")));
-        }
-    }
-
     let prop_pairs: Vec<(&str, &str)> = props
         .iter()
         .map(|(key, value)| (*key, value.as_str()))
@@ -80,6 +104,14 @@ fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Va
         "referenced_by".into(),
         links_table(g.db, g.idx.reverse_links(obj_ref)),
     );
+    let children: Vec<toml::Value> = family
+        .child_refs
+        .iter()
+        .filter_map(|child_ref| child_row(g, child_ref))
+        .collect();
+    if !children.is_empty() {
+        extra.insert("children".into(), toml::Value::Array(children));
+    }
     toml::Value::Table(extra)
 }
 
@@ -313,9 +345,19 @@ mod tests {
             front["extra"]["properties"]["Mother"].as_str(),
             Some("I0003")
         );
-        assert_eq!(
-            front["extra"]["properties"]["Children"].as_str(),
-            Some("I0001")
+        // Children are surfaced as `extra.children` rows, not a bare-ID
+        // `Children` property. Molly has no father/mother relation labels,
+        // so her row omits `rel`.
+        let props = front["extra"]["properties"].as_table().unwrap();
+        assert!(!props.contains_key("Children"));
+        let children = front["extra"]["children"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0]["id"].as_str(), Some("I0001"));
+        assert_eq!(children[0]["label"].as_str(), Some("Molly Smith"));
+        assert_eq!(children[0]["url"].as_str(), Some("/people/i0001/"));
+        assert!(
+            children[0].get("rel").is_none(),
+            "child with no father/mother relations must omit rel"
         );
 
         // Outgoing links: father, mother, child
@@ -334,6 +376,105 @@ mod tests {
         let referenced_by = front["extra"]["referenced_by"].as_table().unwrap();
         let people = referenced_by["people"].as_array().unwrap();
         assert_eq!(people.len(), 2);
+    }
+
+    /// A single-family database whose only child carries the given
+    /// relationship labels.
+    fn db_with_child_relations(
+        father_rel: Option<&str>,
+        mother_rel: Option<&str>,
+    ) -> GrampsDatabase {
+        let mut db = GrampsDatabase::new();
+        db.people.push(Person {
+            handle: "p1".into(),
+            gramps_id: "I0001".into(),
+            gender: Gender::Male,
+            names: vec![Name {
+                name_type: Some("Birth Name".into()),
+                first_name: Some("Harry".into()),
+                surname: Some("Meowser".into()),
+                call_name: None,
+                suffix: None,
+                title: None,
+                display_name: "Harry Meowser".into(),
+            }],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.families.push(Family {
+            handle: "f1".into(),
+            gramps_id: "F0001".into(),
+            rel_type: "Married".into(),
+            father: None,
+            mother: None,
+            child_refs: vec![ChildRef {
+                handle: "p1".into(),
+                father_rel: father_rel.map(str::to_string),
+                mother_rel: mother_rel.map(str::to_string),
+            }],
+            event_refs: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db
+    }
+
+    /// Generate a single-family db and read the F0001 page frontmatter.
+    fn frontmatter_for_child_relations(
+        father_rel: Option<&str>,
+        mother_rel: Option<&str>,
+    ) -> toml::Value {
+        let db = db_with_child_relations(father_rel, mother_rel);
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+        generate(&g).unwrap();
+        frontmatter_of(&g, "content/families/f0001.md")
+    }
+
+    #[test]
+    fn family_page_lists_children_with_relations() {
+        let front = frontmatter_for_child_relations(Some("Birth"), Some("Birth"));
+        let children = front["extra"]["children"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        assert_eq!(children[0]["id"].as_str(), Some("I0001"));
+        assert_eq!(children[0]["label"].as_str(), Some("Harry Meowser"));
+        assert_eq!(children[0]["url"].as_str(), Some("/people/i0001/"));
+        // Equal father/mother relations render the single label once.
+        assert_eq!(children[0]["rel"].as_str(), Some("Birth"));
+    }
+
+    #[test]
+    fn family_children_with_equal_relations_render_single_label() {
+        // Both "Adopted" → one "Adopted".
+        let front = frontmatter_for_child_relations(Some("Adopted"), Some("Adopted"));
+        let children = front["extra"]["children"].as_array().unwrap();
+        assert_eq!(children[0]["rel"].as_str(), Some("Adopted"));
+    }
+
+    #[test]
+    fn family_children_with_differing_relations_join_both() {
+        // fatherrel="Birth", motherrel="Adopted" → combined text.
+        let front = frontmatter_for_child_relations(Some("Birth"), Some("Adopted"));
+        let children = front["extra"]["children"].as_array().unwrap();
+        assert_eq!(
+            children[0]["rel"].as_str(),
+            Some("father: Birth, mother: Adopted")
+        );
+    }
+
+    #[test]
+    fn family_children_without_relations_omit_rel() {
+        let front = frontmatter_for_child_relations(None, None);
+        let children = front["extra"]["children"].as_array().unwrap();
+        assert_eq!(children.len(), 1);
+        assert!(
+            children[0].get("rel").is_none(),
+            "child with no relation labels must omit rel"
+        );
     }
 
     #[test]

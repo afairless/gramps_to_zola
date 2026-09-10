@@ -165,6 +165,14 @@ pub const FAMILY_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
+    {% if page.extra.children %}
+    <h2>Children</h2>
+    <ul>
+      {% for child in page.extra.children %}
+      <li><a href="{{ child.url }}">{{ child.label }}</a>{% if child.rel %} <span class="role">{{ child.rel }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}
@@ -606,6 +614,9 @@ mod tests {
                         "birth": "1867-03-15",
                         "death": "1934-01-02"
                     },
+                    "children": [
+                        { "id": "I0000", "label": "Harry Meowser", "url": "/people/i0000/", "rel": "Birth" }
+                    ],
                     "links": {
                         "families": [
                             { "id": "F0000", "label": "F0000", "url": "/families/f0000/" }
