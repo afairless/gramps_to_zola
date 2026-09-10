@@ -99,6 +99,14 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </dl>
     {% endif %}
+    {% if page.extra.events %}
+    <h2>Life events</h2>
+    <ul>
+      {% for event in page.extra.events %}
+      <li><a href="{{ event.url }}">{{ event.type }}</a> — {{ event.date }}, {{ event.place }} <span class="role">{{ event.role }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
     {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}

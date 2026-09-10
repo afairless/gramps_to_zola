@@ -24,6 +24,48 @@ fn find_event<'a>(
     None
 }
 
+/// The date string for a life-event row: the raw date, or the derived
+/// year when the date survived only via `<syear>`, or empty.
+fn event_date_display(event: &Event) -> String {
+    match &event.date {
+        Some(date) if !date.raw.is_empty() => date.raw.clone(),
+        Some(date) => date.year.map(|year| year.to_string()).unwrap_or_default(),
+        None => String::new(),
+    }
+}
+
+/// Build one `{ type, date, place, role, url }` row for a resolved event
+/// reference. Dangling handles are skipped, mirroring `find_event`.
+fn event_row(g: &Generator, event_ref: &EventRef) -> Option<toml::Value> {
+    let obj_ref = g.idx.by_handle(&event_ref.handle)?;
+    let event = &g.db.events[obj_ref.index];
+    let place = event
+        .place
+        .as_deref()
+        .and_then(|handle| g.idx.by_handle(handle))
+        .map(|obj_ref| g.db.places[obj_ref.index].name.clone())
+        .unwrap_or_default();
+
+    let mut row = toml::map::Map::new();
+    row.insert("type".into(), toml::Value::String(event.event_type.clone()));
+    row.insert(
+        "date".into(),
+        toml::Value::String(event_date_display(event)),
+    );
+    row.insert("place".into(), toml::Value::String(place));
+    // The role's default in Gramps is "Primary"; an absent role renders
+    // that default rather than an empty label.
+    row.insert(
+        "role".into(),
+        toml::Value::String(event_ref.role.as_deref().unwrap_or("Primary").to_string()),
+    );
+    row.insert(
+        "url".into(),
+        toml::Value::String(format!("/events/{}/", g.slug(&event.gramps_id))),
+    );
+    Some(toml::Value::Table(row))
+}
+
 /// Format "date, place" for a life event, omitting whichever is absent.
 fn event_when_where(db: &GrampsDatabase, idx: &ResolvedIndex, event: &Event) -> String {
     let date = event.date.as_ref().map(|d| d.raw.as_str());
@@ -137,6 +179,14 @@ fn person_extra(g: &Generator, person_index: usize, person: &Person) -> toml::Va
         "referenced_by".into(),
         links_table(g.db, g.idx.reverse_links(obj_ref)),
     );
+    let events: Vec<toml::Value> = person
+        .event_refs
+        .iter()
+        .filter_map(|event_ref| event_row(g, event_ref))
+        .collect();
+    if !events.is_empty() {
+        extra.insert("events".into(), toml::Value::Array(events));
+    }
     toml::Value::Table(extra)
 }
 
@@ -214,10 +264,20 @@ mod tests {
                 title: None,
                 display_name: "Harry Meowser".into(),
             }],
-            event_refs: vec![EventRef {
-                handle: "e1".into(),
-                role: Some("Primary".into()),
-            }],
+            event_refs: vec![
+                EventRef {
+                    handle: "e1".into(),
+                    role: Some("Primary".into()),
+                },
+                EventRef {
+                    handle: "e2".into(),
+                    role: Some("Witness".into()),
+                },
+                EventRef {
+                    handle: "e3".into(),
+                    role: None,
+                },
+            ],
             child_of: vec!["f1".into()],
             parent_in: vec![],
             note_refs: vec![],
@@ -281,11 +341,43 @@ mod tests {
             note_refs: vec![],
             media_refs: vec![],
         });
+        db.events.push(Event {
+            handle: "e2".into(),
+            gramps_id: "E0001".into(),
+            event_type: "Marriage".into(),
+            date: Some(DateVal {
+                raw: "1900-01-01".into(),
+                year: Some(1900),
+            }),
+            place: Some("pl2".into()),
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.events.push(Event {
+            handle: "e3".into(),
+            gramps_id: "E0002".into(),
+            event_type: "Graduation".into(),
+            date: None,
+            place: None,
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
         db.places.push(crate::model::Place {
             handle: "pl1".into(),
             gramps_id: "P0000".into(),
             place_type: Some("City".into()),
             name: "Meowville".into(),
+            parent: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.places.push(crate::model::Place {
+            handle: "pl2".into(),
+            gramps_id: "P0001".into(),
+            place_type: Some("City".into()),
+            name: "Whiskerville".into(),
             parent: None,
             note_refs: vec![],
             media_refs: vec![],
@@ -452,6 +544,63 @@ mod tests {
         let referenced_by = front["extra"]["referenced_by"].as_table().unwrap();
         let families = referenced_by["families"].as_array().unwrap();
         assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+    }
+
+    #[test]
+    fn person_page_lists_all_events_with_roles() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Every resolved event ref appears with type, date, place, role and
+        // a URL from the slug scheme; absent roles default to "Primary".
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let events = front["extra"]["events"].as_array().unwrap();
+        assert_eq!(events.len(), 3, "all three event refs must be listed");
+
+        assert_eq!(events[0]["type"].as_str(), Some("Birth"));
+        assert_eq!(events[0]["date"].as_str(), Some("1867-03-15"));
+        assert_eq!(events[0]["place"].as_str(), Some("Meowville"));
+        assert_eq!(events[0]["role"].as_str(), Some("Primary"));
+        assert_eq!(events[0]["url"].as_str(), Some("/events/e0000/"));
+
+        assert_eq!(events[1]["type"].as_str(), Some("Marriage"));
+        assert_eq!(events[1]["date"].as_str(), Some("1900-01-01"));
+        assert_eq!(events[1]["place"].as_str(), Some("Whiskerville"));
+        assert_eq!(events[1]["role"].as_str(), Some("Witness"));
+        assert_eq!(events[1]["url"].as_str(), Some("/events/e0001/"));
+
+        assert_eq!(events[2]["type"].as_str(), Some("Graduation"));
+        assert_eq!(events[2]["date"].as_str(), Some(""));
+        assert_eq!(events[2]["place"].as_str(), Some(""));
+        assert_eq!(
+            events[2]["role"].as_str(),
+            Some("Primary"),
+            "an absent role falls back to the Gramps default"
+        );
+        assert_eq!(events[2]["url"].as_str(), Some("/events/e0002/"));
+    }
+
+    #[test]
+    fn person_without_events_omits_events_key() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Molly (I0001) has no event refs, so `extra.events` must be absent
+        // entirely rather than an empty array.
+        let front = frontmatter_of(&g, "content/people/i0001.md");
+        let extra = front["extra"].as_table().unwrap();
+        assert!(
+            !extra.contains_key("events"),
+            "person with no events must not emit extra.events"
+        );
     }
 
     #[test]
