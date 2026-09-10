@@ -3,6 +3,7 @@
 use crate::error::Error;
 use crate::generator::{Generator, links_table, properties_table};
 use crate::model::{MediaObject, ObjectRef};
+use crate::zola_init::{is_image_mime, media_copy_target};
 
 /// Sort key for the media index: gramps ID (case-insensitive).
 fn sort_key(media: &MediaObject) -> String {
@@ -53,6 +54,18 @@ fn media_extra(g: &Generator, media_index: usize, media: &MediaObject) -> toml::
         "referenced_by".into(),
         links_table(g.db, g.idx.reverse_links(obj_ref)),
     );
+    // When the MIME type is an image *and* the file will actually be
+    // copied to `static/media/`, the page renders it inline as an `<img>`;
+    // other media (or an absent MIME) keep the link-only behavior.
+    if let Some(mime) = &media.mime
+        && is_image_mime(mime)
+        && let Some(url) = g
+            .source_file
+            .and_then(|source_file| media_copy_target(source_file, g.output_dir, &media.path))
+            .map(|copied| copied.url())
+    {
+        extra.insert("image".into(), toml::Value::String(url));
+    }
     toml::Value::Table(extra)
 }
 
@@ -192,5 +205,70 @@ mod tests {
         assert_eq!(front["template"].as_str(), Some("media.html"));
         let props = front["extra"]["properties"].as_table().unwrap();
         assert!(props.is_empty(), "minimal media object has no properties");
+    }
+
+    #[test]
+    fn media_page_sets_image_url_for_image_mime() {
+        let tmp = tempfile::tempdir().unwrap();
+        // A real file under the source dir, so the copy decision succeeds.
+        let src_dir = tmp.path().join("source");
+        std::fs::create_dir_all(src_dir.join("photos")).unwrap();
+        std::fs::write(src_dir.join("photos").join("red_cat.png"), b"png").unwrap();
+        let source_file = src_dir.join("family.gramps");
+
+        let mut db = GrampsDatabase::new();
+        db.media_objects.push(MediaObject {
+            handle: "m1".into(),
+            gramps_id: "M0000".into(),
+            path: "photos/red_cat.png".into(),
+            mime: Some("image/png".into()),
+            description: Some("A red cat".into()),
+            note_refs: vec![],
+        });
+        let (idx, _) = crate::index::build_index(&db);
+        let out = tmp.path().join("site");
+        let g = Generator::new(&db, &idx, &out).with_source_file(&source_file);
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/media/m0000.md");
+        assert_eq!(
+            front["extra"]["image"].as_str(),
+            Some("/media/red_cat.png"),
+            "an image mime whose file is copied renders an inline image URL"
+        );
+    }
+
+    #[test]
+    fn media_page_omits_image_url_for_non_image() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The PDF file exists on disk, so the copy decision would succeed —
+        // but a non-image mime must never render as an image.
+        let src_dir = tmp.path().join("source");
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(src_dir.join("scan.pdf"), b"pdf").unwrap();
+        let source_file = src_dir.join("family.gramps");
+
+        let mut db = GrampsDatabase::new();
+        db.media_objects.push(MediaObject {
+            handle: "m1".into(),
+            gramps_id: "M0000".into(),
+            path: "scan.pdf".into(),
+            mime: Some("application/pdf".into()),
+            description: None,
+            note_refs: vec![],
+        });
+        let (idx, _) = crate::index::build_index(&db);
+        let out = tmp.path().join("site");
+        let g = Generator::new(&db, &idx, &out).with_source_file(&source_file);
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/media/m0000.md");
+        let extra = front["extra"].as_table().unwrap();
+        assert!(
+            !extra.contains_key("image"),
+            "a non-image mime (even with a copyable file) emits no image URL"
+        );
     }
 }

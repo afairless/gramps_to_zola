@@ -52,11 +52,17 @@ pub fn object_type_url_path(object_type: ObjectType) -> &'static str {
 }
 
 /// Shared generation context: the parsed database, the resolved
-/// cross-reference index, and the output directory.
+/// cross-reference index, the output directory, and (when known) the
+/// input `.gramps` file — the latter lets the generators consult the
+/// media-copy decision so `<img>` tags are only emitted for files that
+/// will actually reach `static/media/`.
 pub struct Generator<'a> {
     pub db: &'a GrampsDatabase,
     pub idx: &'a ResolvedIndex,
     pub output_dir: &'a Path,
+    /// The input `.gramps` file path. `None` only in test constructors
+    /// that never exercise media; see [`Generator::with_source_file`].
+    pub source_file: Option<&'a Path>,
 }
 
 impl<'a> Generator<'a> {
@@ -65,6 +71,18 @@ impl<'a> Generator<'a> {
             db,
             idx,
             output_dir,
+            source_file: None,
+        }
+    }
+
+    /// Attach the input `.gramps` file so generation and media copying
+    /// agree on which media files reach `static/media/`.
+    pub fn with_source_file(&self, source_file: &'a Path) -> Self {
+        Self {
+            db: self.db,
+            idx: self.idx,
+            output_dir: self.output_dir,
+            source_file: Some(source_file),
         }
     }
 

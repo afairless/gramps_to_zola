@@ -4,7 +4,8 @@ use crate::error::Error;
 use crate::generator::name::{display_name, sort_key};
 use crate::generator::{Generator, links_table, properties_table};
 use crate::index::ResolvedIndex;
-use crate::model::{Event, EventRef, Gender, GrampsDatabase, Name, ObjectRef, Person};
+use crate::model::{Event, EventRef, Gender, GrampsDatabase, Name, ObjectRef, ObjectType, Person};
+use crate::zola_init::{is_image_mime, media_copy_target};
 
 /// Find the first event of the given type among `event_refs`, ignoring
 /// unresolved (dangling) handles.
@@ -187,6 +188,28 @@ fn person_extra(g: &Generator, person_index: usize, person: &Person) -> toml::Va
     if !events.is_empty() {
         extra.insert("events".into(), toml::Value::Array(events));
     }
+    // extra.portrait: the URL of the first media reference that resolves
+    // to an image *and* whose file will actually be copied. Only the
+    // parsed `image/*` mime qualifies — a non-image file that happens to
+    // exist is never rendered as an image.
+    let portrait = person
+        .media_refs
+        .iter()
+        .filter_map(|handle| g.idx.by_handle(handle))
+        .filter(|obj_ref| obj_ref.object_type == ObjectType::Media)
+        .filter_map(|obj_ref| {
+            let media = &g.db.media_objects[obj_ref.index];
+            if !media.mime.as_deref().map(is_image_mime).unwrap_or(false) {
+                return None;
+            }
+            g.source_file
+                .and_then(|source_file| media_copy_target(source_file, g.output_dir, &media.path))
+                .map(|copied| copied.url())
+        })
+        .next();
+    if let Some(portrait) = portrait {
+        extra.insert("portrait".into(), toml::Value::String(portrait));
+    }
     toml::Value::Table(extra)
 }
 
@@ -225,7 +248,7 @@ pub fn generate(g: &Generator) -> Result<(), Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{DateVal, Name};
+    use crate::model::{DateVal, MediaObject, Name};
 
     /// A small database: three people, a birth event for one of them, and
     /// a family in which one person is a child. The third person carries
@@ -617,5 +640,98 @@ mod tests {
         assert!(props.contains_key("Gender"));
         assert!(!props.contains_key("Birth"));
         assert!(!props.contains_key("Death"));
+    }
+
+    #[test]
+    fn person_page_sets_portrait_from_first_image_media() {
+        let tmp = tempfile::tempdir().unwrap();
+        // Both referenced files exist on disk under the source dir; the
+        // first media_ref is a non-image PDF and must never qualify for
+        // the portrait, even though it would be copied.
+        let src_dir = tmp.path().join("source");
+        std::fs::create_dir_all(src_dir.join("photos")).unwrap();
+        std::fs::write(src_dir.join("scan.pdf"), b"pdf").unwrap();
+        std::fs::write(src_dir.join("photos").join("red_cat.png"), b"png").unwrap();
+        let source_file = src_dir.join("family.gramps");
+
+        let mut db = GrampsDatabase::new();
+        db.people.push(Person {
+            handle: "p1".into(),
+            gramps_id: "I0000".into(),
+            gender: Gender::Male,
+            names: vec![Name {
+                name_type: None,
+                first_name: Some("Red".into()),
+                surname: Some("Cat".into()),
+                call_name: None,
+                suffix: None,
+                title: None,
+                display_name: "Red Cat".into(),
+            }],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec!["m1".into(), "m2".into()],
+        });
+        db.media_objects.push(MediaObject {
+            handle: "m1".into(),
+            gramps_id: "M0001".into(),
+            path: "scan.pdf".into(),
+            mime: Some("application/pdf".into()),
+            description: None,
+            note_refs: vec![],
+        });
+        db.media_objects.push(MediaObject {
+            handle: "m2".into(),
+            gramps_id: "M0000".into(),
+            path: "photos/red_cat.png".into(),
+            mime: Some("image/png".into()),
+            description: None,
+            note_refs: vec![],
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+        let out = tmp.path().join("site");
+        let g = Generator::new(&db, &idx, &out).with_source_file(&source_file);
+
+        generate(&g).unwrap();
+
+        // First media_ref is a non-image PDF (exists on disk), second is an
+        // image that will be copied: the portrait must be the image one.
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        assert_eq!(
+            front["extra"]["portrait"].as_str(),
+            Some("/media/red_cat.png"),
+            "portrait comes from the first image media ref that will be copied"
+        );
+    }
+
+    #[test]
+    fn person_without_media_refs_omits_portrait() {
+        let mut db = GrampsDatabase::new();
+        db.people.push(Person {
+            handle: "p1".into(),
+            gramps_id: "I0000".into(),
+            gender: Gender::Male,
+            names: vec![],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let extra = front["extra"].as_table().unwrap();
+        assert!(
+            !extra.contains_key("portrait"),
+            "person with no media refs must not emit extra.portrait"
+        );
     }
 }

@@ -57,7 +57,7 @@ fn run(args: &Cli) -> anyhow::Result<()> {
     // --- Stage 3: Output (scaffold + generate + copy media) ---
     zola_init::scaffold(&args.output, &args.title, &metadata, args.force)?;
 
-    let g = generator::Generator::new(&db, &idx, &args.output);
+    let g = generator::Generator::new(&db, &idx, &args.output).with_source_file(&args.input);
     g.generate_home(&metadata)?;
     g.generate_people()?;
     g.generate_families()?;

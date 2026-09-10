@@ -236,25 +236,16 @@ fn source_file_name(metadata: &ParseMetadata) -> String {
 /// to a directory, into the site's own `static/media/`, or that do not
 /// exist are skipped with a warning and never halt generation.
 pub fn copy_media(db: &GrampsDatabase, source_file: &Path, output_dir: &Path) -> Result<(), Error> {
-    let source_dir = match source_file.parent() {
-        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let source_canonical = fs::canonicalize(&source_dir)?;
-    let target_dir = output_dir.join("static").join("media");
-    fs::create_dir_all(&target_dir)?;
-    // Canonicalize so the self-copy guard in `copy_one_media` also matches
-    // when the output directory is reached through a symlink (e.g. /tmp on
-    // macOS).
-    let target_dir = fs::canonicalize(&target_dir)?;
-
+    // The target directory always exists after a copy pass — even when
+    // every media file is skipped — matching the pre-helper behavior.
+    fs::create_dir_all(output_dir.join("static").join("media"))?;
     let mut used_names: HashSet<String> = HashSet::new();
     for media in &db.media_objects {
-        let Some(target) = copy_one_media(media, &source_dir, &source_canonical, &target_dir)?
-        else {
+        let Some(copied) = copy_one_media(media, source_file, output_dir)? else {
             continue;
         };
-        let name = target
+        let name = copied
+            .target
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
@@ -265,106 +256,137 @@ pub fn copy_media(db: &GrampsDatabase, source_file: &Path, output_dir: &Path) ->
             "Copied media {} ({}) to {}",
             media.gramps_id,
             media.path,
-            target.display()
+            copied.target.display()
         );
     }
     Ok(())
 }
 
-/// Copy one media file. Returns the target path on success, `None` when the
-/// source is skipped (already warned about).
+/// Copy one media file: ask [`media_copy_target`] for the decision, then
+/// perform the actual copy. Returns the target path on success, `None`
+/// when the source is skipped (already warned about).
+fn copy_one_media(
+    media: &MediaObject,
+    source_file: &Path,
+    output_dir: &Path,
+) -> Result<Option<CopiedMedia>, Error> {
+    let Some(copied) = media_copy_target(source_file, output_dir, &media.path) else {
+        warn!(
+            "Media {} path '{}' will not be copied (empty, missing, directory, '..' traversal, outside the source dir, or self-copy guard); skipping",
+            media.gramps_id, media.path
+        );
+        return Ok(None);
+    };
+    fs::copy(&copied.source, &copied.target)?;
+    Ok(Some(copied))
+}
+
+/// A media file the copy policy says will be copied: the canonical source
+/// to read from and the target under `static/media/`.
+pub(crate) struct CopiedMedia {
+    /// The canonical source path (validated and sandbox-checked).
+    pub source: PathBuf,
+    /// The destination under `output_dir/static/media/`.
+    pub target: PathBuf,
+}
+
+impl CopiedMedia {
+    /// The site URL of the copied file, e.g. `/media/red_cat.png` — what
+    /// both media pages and person portraits point at.
+    pub fn url(&self) -> String {
+        let basename = self
+            .target
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        format!("/media/{basename}")
+    }
+}
+
+/// True when a parsed MIME type is an image (`image/*`). Only image
+/// mimes ever render as `<img>` tags on media or person pages.
+pub(crate) fn is_image_mime(mime: &str) -> bool {
+    mime.starts_with("image/")
+}
+
+/// The single source of truth for the copy decision: whether `src_path`
+/// would be copied to `static/media/` under the policy documented on
+/// [`copy_media`], and where it would land.
+///
+/// Consulted by `copy_media` (which performs the actual copy) and by
+/// generation (which renders `<img>` tags only for files that will really
+/// reach `static/media/`). This helper is a pure decision: it performs no
+/// copy and logs no warnings, so the generators may call it freely.
+/// Returns `None` for every path that would be skipped: empty, containing
+/// `..`, missing, a directory, escaping the source directory, or resolving
+/// into the site's own `static/media/`.
+pub(crate) fn media_copy_target(
+    source_file: &Path,
+    output_dir: &Path,
+    src_path: &str,
+) -> Option<CopiedMedia> {
+    let source = resolve_copy_target(source_file, src_path)?;
+    if source.is_dir() {
+        return None;
+    }
+    // The target dir may not exist yet when generation consults this
+    // helper (media copying runs after generation in main.rs); create it
+    // so the self-copy guard below sees its canonical path, exactly as
+    // `copy_media` does.
+    let target_dir = output_dir.join("static").join("media");
+    fs::create_dir_all(&target_dir).ok()?;
+    let target_dir = fs::canonicalize(&target_dir).ok()?;
+    if source.starts_with(&target_dir) {
+        // Self-copy guard: a file already living in the site's own media
+        // directory is never copied back onto itself.
+        return None;
+    }
+    let file_name = source.file_name()?;
+    Some(CopiedMedia {
+        source: source.clone(),
+        target: target_dir.join(file_name),
+    })
+}
+
+/// Resolve `src_path` to the canonical source it would be copied from,
+/// without touching the output directory.
 ///
 /// The path policy is deliberately asymmetric:
 ///
 /// - **Relative paths are project-relative and stay sandboxed:** they
-///   resolve against `source_dir`, `..` components are rejected, and the
-///   canonical target must remain inside `source_canonical`.
+///   resolve against the directory containing `source_file`, `..`
+///   components are rejected, and the canonical path must remain inside
+///   that source directory.
 /// - **Absolute paths are an explicit, user-declared location outside the
-///   source tree** (real Gramps exports write them); the file is copied
+///   source tree** (real Gramps exports write them); the file is accepted
 ///   when it exists and is readable.
 ///
-/// Both branches are subject to the shared checks below: directories, and
-/// (absolute or relative) paths resolving into the site's own
-/// `static/media/` directory (the self-copy guard), are skipped.
-fn copy_one_media(
-    media: &MediaObject,
-    source_dir: &Path,
-    source_canonical: &Path,
-    target_dir: &Path,
-) -> Result<Option<PathBuf>, Error> {
-    let rel = Path::new(&media.path);
+/// Returns `None` for empty paths, missing files, `..` traversal, and
+/// paths escaping the source directory.
+fn resolve_copy_target(source_file: &Path, src_path: &str) -> Option<PathBuf> {
+    let rel = Path::new(src_path);
     if rel.as_os_str().is_empty() {
-        warn!("Media {} has an empty path; skipping", media.gramps_id);
-        return Ok(None);
+        return None;
     }
-
-    // Resolve the source. Absolute paths bypass the source-dir sandbox;
-    // relative paths resolve against `source_dir` and must stay inside it.
-    let canonical = if rel.is_absolute() {
-        match fs::canonicalize(rel) {
-            Ok(canonical) => canonical,
-            Err(_) => {
-                warn!(
-                    "Media {} source file '{}' not found; skipping",
-                    media.gramps_id, media.path
-                );
-                return Ok(None);
-            }
-        }
-    } else {
-        if rel.components().any(|c| matches!(c, Component::ParentDir)) {
-            warn!(
-                "Media {} path '{}' contains '..'; skipping (path traversal guard)",
-                media.gramps_id, media.path
-            );
-            return Ok(None);
-        }
-        let resolved = source_dir.join(rel);
-        let canonical = match fs::canonicalize(&resolved) {
-            Ok(canonical) => canonical,
-            Err(_) => {
-                warn!(
-                    "Media {} source file '{}' not found; skipping",
-                    media.gramps_id,
-                    resolved.display()
-                );
-                return Ok(None);
-            }
-        };
-        if !canonical.starts_with(source_canonical) {
-            warn!(
-                "Media {} path '{}' resolves outside the source directory; skipping",
-                media.gramps_id, media.path
-            );
-            return Ok(None);
-        }
-        canonical
+    let source_dir = match source_file.parent() {
+        Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
+        _ => PathBuf::from("."),
     };
 
-    if canonical.is_dir() {
-        warn!(
-            "Media {} path '{}' resolves to a directory; skipping",
-            media.gramps_id, media.path
-        );
-        return Ok(None);
-    }
-    if canonical.starts_with(target_dir) {
-        warn!(
-            "Media {} path '{}' resolves inside the output media directory; skipping (self-copy guard)",
-            media.gramps_id, media.path
-        );
-        return Ok(None);
+    if rel.is_absolute() {
+        return fs::canonicalize(rel).ok();
     }
 
-    let file_name = canonical.file_name().ok_or_else(|| {
-        Error::Other(format!(
-            "resolved media path '{}' has no file name",
-            canonical.display()
-        ))
-    })?;
-    let target = target_dir.join(file_name);
-    fs::copy(&canonical, &target)?;
-    Ok(Some(target))
+    if rel.components().any(|c| matches!(c, Component::ParentDir)) {
+        return None;
+    }
+    let resolved = source_dir.join(rel);
+    let canonical = fs::canonicalize(&resolved).ok()?;
+    let source_canonical = fs::canonicalize(&source_dir).ok()?;
+    if !canonical.starts_with(&source_canonical) {
+        return None;
+    }
+    Some(canonical)
 }
 
 #[cfg(test)]
@@ -783,5 +805,31 @@ mod tests {
         // Self-copy hazard guard: nothing was copied, the original stays.
         assert_eq!(fs::read(&inside).unwrap(), b"original");
         assert_eq!(fs::read_dir(&media_dir).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn media_copy_target_decides_copyability_and_target_basename() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src_dir = tmp.path().join("src");
+        fs::create_dir_all(src_dir.join("photos")).unwrap();
+        fs::write(src_dir.join("photos").join("red_cat.png"), b"png").unwrap();
+        let source_file = src_dir.join("family.gramps");
+        let out = tmp.path().join("site");
+
+        // An existing relative file: copied under its basename, with the
+        // site URL the generators render.
+        let copied = media_copy_target(&source_file, &out, "photos/red_cat.png")
+            .expect("existing relative file is copyable");
+        assert_eq!(
+            copied.source,
+            fs::canonicalize(src_dir.join("photos").join("red_cat.png")).unwrap()
+        );
+        assert!(copied.target.ends_with("red_cat.png"));
+        assert_eq!(copied.url(), "/media/red_cat.png");
+
+        // Skipped paths: missing absolute file, `..` traversal, empty path.
+        assert!(media_copy_target(&source_file, &out, "/no/such/photo.png").is_none());
+        assert!(media_copy_target(&source_file, &out, "../escape.txt").is_none());
+        assert!(media_copy_target(&source_file, &out, "").is_none());
     }
 }

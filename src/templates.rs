@@ -89,6 +89,9 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
     <nav class="breadcrumb">
       <a href="/">Home</a> · <a href="/people/">People</a> · {{ page.title }}
     </nav>
+    {% if page.extra.portrait %}
+    <img class="portrait" src="{{ page.extra.portrait }}" alt="Portrait of {{ page.title }}">
+    {% endif %}
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
     {% if page.extra.properties | length %}
     <h2>Properties</h2>
@@ -395,6 +398,11 @@ pub const MEDIA_HTML: &str = r#"<!DOCTYPE html>
     <nav class="breadcrumb">
       <a href="/">Home</a> · <a href="/media/">Media</a> · {{ page.title }}
     </nav>
+    {% if page.extra.image %}
+    <figure class="media-image">
+      <img src="{{ page.extra.image }}" alt="{{ page.title }}">
+    </figure>
+    {% endif %}
     <h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
     {% if page.extra.properties | length %}
     <h2>Properties</h2>
@@ -614,6 +622,8 @@ mod tests {
                         "birth": "1867-03-15",
                         "death": "1934-01-02"
                     },
+                    "image": "/media/red_cat.png",
+                    "portrait": "/media/red_cat.png",
                     "children": [
                         { "id": "I0000", "label": "Harry Meowser", "url": "/people/i0000/", "rel": "Birth" }
                     ],
