@@ -6,11 +6,15 @@ file (`.gramps`) into a complete, self-contained
 every genealogy object — people, families, events, places, sources, media,
 repositories, and notes.
 
-**Phase 1 scope: structure only.** Correct pages, correct links, correct
-indexes. Content styling, search, and rich media rendering are deferred to
-later phases. The tool uses `zola init` during generation (the `zola` binary
-must be on `$PATH`, ≥ 0.23.x) and the same binary to build or serve the
-resulting site; no Gramps installation is required.
+**The generated site surfaces the full dataset, not just a skeleton.**
+People pages carry Birth-Name titles, portraits, every life event with its
+role, and family navigation; places show names and types; events and the
+site-wide timeline sort chronologically; images render on media and
+person pages; an in-Zola search page and a shared layout with a basic
+stylesheet round the site out. The tool uses `zola init` during
+generation (the `zola` binary must be on `$PATH`, ≥ 0.23.x) and the same
+binary to build or serve the resulting site; no Gramps installation is
+required.
 
 ## Prerequisites
 
@@ -92,7 +96,10 @@ gramps_to_zola --no-media family.gramps ./site
   may publish, so the tool should only be run on `.gramps` files you
   trust. Paths resolving into the site's own `static/media/` directory,
   directories, and missing files are skipped with a warning and never
-  halt generation.
+  halt generation. Media pages render images inline (`<img>`) when the
+  MIME type is an image and the file is actually copied; person pages
+  render the first referenced image as a portrait. Non-image media stays
+  a plain link.
 - **Dangling references:** a cross-reference that points to a non-existent
   handle is logged as a warning and simply omitted from the generated
   pages — generation always completes.
@@ -108,7 +115,8 @@ gramps_to_zola --no-media family.gramps ./site
 ├── zola.toml            # Zola config with [extra.generator] provenance
 ├── sass/                # Empty (from zola init skeleton)
 ├── themes/              # Empty (from zola init skeleton)
-├── templates/           # 10 Tera templates (embedded in the binary)
+├── templates/           # 12 Tera templates (11 pages extend base.html)
+│   ├── base.html        #   Shared layout: head, style link, nav, footer
 │   ├── index.html       #   Home page
 │   ├── section.html     #   Shared section index (all 8 categories)
 │   ├── person.html      #   + one template per object type
@@ -118,8 +126,10 @@ gramps_to_zola --no-media family.gramps ./site
 │   ├── source.html
 │   ├── media.html
 │   ├── repository.html
-│   └── note.html
+│   ├── note.html
+│   └── search.html      #   Search page (fetches the Zola search index)
 ├── static/
+│   ├── style.css        #   Plain-CSS stylesheet (linked from base.html)
 │   └── media/           # Copied media files
 └── content/
     ├── _index.md            # Home page: links to all indexes + counts
@@ -130,8 +140,16 @@ gramps_to_zola --no-media family.gramps ./site
     ├── sources/
     ├── media/
     ├── repositories/
-    └── notes/
+    ├── notes/
+    ├── timeline/            # _index.md: one bullet per event, in date order
+    └── search.md            # Search page (searchable = false)
 ```
+
+Every page extends `base.html`, which provides the site navigation bar
+(Home · People · Families · Events · Places · Sources · Media ·
+Repositories · Notes · Timeline · Search), the provenance footer, and the
+`/style.css` link. The timeline (`content/timeline/_index.md`) sorts every
+event by date year and names the people who participate, with their roles.
 
 Section indexes are sorted (people by surname → first name, events by date
 year, places and sources by name/title, everything else by Gramps ID) and
@@ -167,6 +185,13 @@ families = [{ id = "F0000", label = "F0000", url = "/families/f0000/" }]
   `referenced_by` on Harry's page).
 - Note bodies are rendered as the page's Markdown content
   (`{{ page.content | safe }}`); all other pages have an empty body.
+- Person pages add `[extra.portrait]` (first referenced image) and
+  `[extra.events]` (every life event with date, place, role, url), plus
+  `[extra.family]` with parents/siblings/partners/children when the
+  person has family links. Family pages list children as
+  `[extra.children]` rows carrying their `fatherrel`/`motherrel`
+  relationship text. Media pages add `[extra.image]` when the image is
+  actually copied.
 
 ## Architecture
 
@@ -186,7 +211,7 @@ ingestion, transformation, and output:
 [generator/]    for each object type:
     │              sorted _index.md + per-item {id}.md with TOML frontmatter
     ▼
-[zola_init.rs]  zola init --force skeleton + overlay zola.toml, templates/*.html, content dirs, copied media
+[zola_init.rs]  zola init --force skeleton + overlay zola.toml, templates/*.html, static/style.css, content dirs, copied media
     │
     ▼
 <output_dir/>   ready for `zola serve` / `zola build`
@@ -197,9 +222,9 @@ ingestion, transformation, and output:
 | `src/model.rs` | Data types for all 8 object categories, `ObjectRef`, `GrampsDatabase` |
 | `src/parser.rs` | Gramps XML → in-memory model (manual pull-based `quick-xml` parsing) |
 | `src/index.rs` | Cross-reference resolution and reverse-link building |
-| `src/generator/` | Home page + per-type section indexes and item pages |
-| `src/templates.rs` | The 10 Tera templates, embedded as `const` strings |
-| `src/zola_init.rs` | Zola project scaffolding: runs `zola init --force`, overlays custom `zola.toml`, templates, and content category dirs; media copying; path traversal protection |
+| `src/generator/` | Home page + section indexes and item pages, incl. `timeline.rs` and `search.rs` |
+| `src/templates.rs` | The 12 Tera templates (`base.html` + 11 pages) and `style.css`, embedded as `const` strings |
+| `src/zola_init.rs` | Zola project scaffolding: runs `zola init --force`, overlays custom `zola.toml`, templates, `static/style.css`, and content category dirs; media copying; path traversal and self-copy protection |
 | `src/cli.rs` / `src/main.rs` | Argument parsing and pipeline orchestration |
 
 Cross-references are stored as `ObjectRef { object_type, index }` — a
@@ -227,19 +252,40 @@ object types with intentional cross-references) and verify:
 
 - The XML reader never expands entities or processes DTDs (no
   "billion laughs" risk).
-- Media paths are resolved relative to the source directory; absolute
-  paths and `..` segments are rejected.
 - The tool reads and writes local files only — no network access.
+
+**Media trust model.** Relative `src` paths are project-relative and stay
+sandboxed inside the source directory — `..` segments and canonical paths
+that escape it are rejected. Absolute `src` values are treated as *trusted
+local paths*: real Gramps exports always record media this way, and copying
+them is what makes images reach the site. Because the `.gramps` file
+declares which local files the generated site may publish, run the tool
+only on `.gramps` files you trust — never on input from an untrusted
+source. Absolute paths that resolve into the site's own `static/media/`
+directory are skipped (self-copy guard), as are directories and missing
+files; all skips are warnings and never halt generation.
 
 ## Limitations and future phases
 
-- **Phase 2:** rich content (styled HTML, family tree rendering, maps),
-  external Zola theme support, search.
-- **Phase 3:** media thumbnailing, incremental regeneration, streaming
-  parse for very large databases.
-- Certain Gramps fields (attributes, URLs, citations, coordinates) are not
-  yet surfaced; they are parsed from the XML where present but deferred
-  from the generated pages.
+**Done (Phase 2):** search, pictures/images (media pages + person
+portraits), the timeline page, family navigation, event roles, and the
+shared base layout + basic stylesheet.
 
-The full design, including the data contracts at each stage boundary, lives
-in [`docs/research/gramps-to-zola-plan.md`](docs/research/gramps-to-zola-plan.md).
+Still deferred:
+
+- **Media handling:** thumbnailing; embedding PDF/video (non-image media
+  stays a link).
+- **Regeneration:** incremental regeneration; streaming parse for very
+  large databases.
+- **Themes:** external Zola theme support.
+- **Gramps fields not yet surfaced:** citations (citations/sources
+  detail records), URLs, coordinates, `mediapath`, `<cause>`, and
+  `<personref>`; `daterange`/`datespan`/`datestr` date forms (only plain
+  dates and `<syear>` years are parsed).
+
+The full Phase 1 design, including the data contracts at each stage
+boundary, lives in
+[`docs/research/gramps-to-zola-plan.md`](docs/research/gramps-to-zola-plan.md);
+Phase 2's parsing, media, display, navigation, search, and styling
+decisions are in
+[`docs/research/surface-full-gramps-data-plan.md`](docs/research/surface-full-gramps-data-plan.md).
