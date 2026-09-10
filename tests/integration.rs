@@ -111,6 +111,36 @@ fn full_pipeline_generates_expected_person_page() {
 }
 
 #[test]
+fn full_pipeline_generates_timeline_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let timeline_path = tmp.path().join("content/timeline/_index.md");
+    assert!(timeline_path.is_file(), "timeline page missing");
+
+    let front = frontmatter(&timeline_path);
+    assert_eq!(front["title"].as_str(), Some("Timeline"));
+    assert_eq!(front["template"].as_str(), Some("section.html"));
+
+    // One bullet per event, chronologically: Birth (1867) before Marriage
+    // (1890) before Death (1934). Participants are resolved to their
+    // preferred display names and carry their roles.
+    let raw = fs::read_to_string(&timeline_path).unwrap();
+    let markdown = raw.split_once("\n+++\n").unwrap().1;
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines.len(), 3, "one bullet per fixture event");
+    assert_eq!(
+        lines[0],
+        "- **1867-03-15** Birth — Whiskerton: Harry Meowser (Primary)"
+    );
+    assert_eq!(lines[1], "- **1890-06-01** Marriage: Jane Meowser (Family)");
+    assert_eq!(
+        lines[2],
+        "- **1934-01-02** Death — Whiskerton: Harry Meowser (Primary)"
+    );
+}
+
+#[test]
 fn full_pipeline_generates_note_page_with_body() {
     let tmp = tempfile::tempdir().unwrap();
     run_pipeline(tmp.path(), &[]);

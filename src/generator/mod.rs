@@ -23,6 +23,7 @@ pub mod person;
 pub mod place;
 pub mod repository;
 pub mod source;
+pub mod timeline;
 
 /// The 8 object types in canonical order.
 pub const ALL_OBJECT_TYPES: [ObjectType; 8] = [
@@ -129,6 +130,11 @@ impl<'a> Generator<'a> {
     /// Generate the notes section index and item pages.
     pub fn generate_notes(&self) -> Result<(), Error> {
         note::generate(self)
+    }
+
+    /// Generate the site-wide timeline page (`content/timeline/_index.md`).
+    pub fn generate_timeline(&self) -> Result<(), Error> {
+        timeline::generate(self)
     }
 
     /// Write a Markdown page with TOML frontmatter at `path`.

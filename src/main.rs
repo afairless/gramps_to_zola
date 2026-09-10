@@ -67,6 +67,7 @@ fn run(args: &Cli) -> anyhow::Result<()> {
     g.generate_media()?;
     g.generate_repositories()?;
     g.generate_notes()?;
+    g.generate_timeline()?;
 
     if !args.no_media {
         zola_init::copy_media(&db, &args.input, &args.output)?;
