@@ -583,7 +583,11 @@ fn handle_text(trimmed: String, st: &mut ParseState) {
             }
         }
         Some(TextTarget::NoteType) => {
-            if let Some(ref mut n) = st.current_note {
+            // The `type` attribute (read in NoteBuilder::from_start) wins;
+            // <notetype> text only fills when no attribute was present.
+            if let Some(ref mut n) = st.current_note
+                && n.note_type.is_empty()
+            {
                 n.note_type = trimmed;
             }
         }
@@ -1071,7 +1075,9 @@ impl NoteBuilder {
         Self {
             handle,
             gramps_id,
-            note_type: String::new(),
+            // Attribute form: <note type="Person Note"/>. <notetype> text is
+            // the fallback for files that lack the attribute.
+            note_type: get_attr(e, b"type").unwrap_or_default(),
             text: String::new(),
         }
     }
@@ -1528,5 +1534,60 @@ mod tests {
 
         let db = parse_xml_str(xml);
         assert_eq!(db.places[0].name, "Whiskerton");
+    }
+
+    // -----------------------------------------------------------------------
+    // Note type attribute parsing
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn note_type_attribute_is_parsed() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <notes>
+    <note handle="_n001" id="N0000" change="1704067200" type="Person Note">
+      <text>A biographical note.</text>
+    </note>
+  </notes>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.notes.len(), 1);
+        assert_eq!(db.notes[0].note_type, "Person Note");
+    }
+
+    #[test]
+    fn notetype_text_fills_when_no_attribute() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <notes>
+    <note handle="_n001" id="N0000" change="1704067200">
+      <notetype>General</notetype>
+      <text>A biographical note.</text>
+    </note>
+  </notes>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.notes.len(), 1);
+        assert_eq!(db.notes[0].note_type, "General");
+    }
+
+    #[test]
+    fn note_with_neither_has_empty_type() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <notes>
+    <note handle="_n001" id="N0000" change="1704067200">
+      <text>Untyped note.</text>
+    </note>
+  </notes>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.notes.len(), 1);
+        // A missing type attribute / <notetype> is not an error: the field
+        // stays empty and no warning is emitted.
+        assert_eq!(db.notes[0].note_type, "");
     }
 }
