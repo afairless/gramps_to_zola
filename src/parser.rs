@@ -197,7 +197,7 @@ fn handle_start(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
         // Place name
         "pname" if st.current_place.is_some() => {
             st.in_pname = true;
-            st.place_name = None;
+            st.place_name = get_attr(e, b"value");
         }
 
         // --- Empty/self-closing elements (emitted as Start+End pairs because
@@ -541,7 +541,9 @@ fn handle_text(trimmed: String, st: &mut ParseState) {
             }
         }
         Some(TextTarget::PlaceType) => {
-            if let Some(ref mut pl) = st.current_place {
+            if let Some(ref mut pl) = st.current_place
+                && pl.place_type.is_none()
+            {
                 pl.place_type = Some(trimmed);
             }
         }
@@ -891,7 +893,9 @@ impl PlaceBuilder {
         Self {
             handle,
             gramps_id,
-            place_type: None,
+            // Attribute form: <placeobj type="Country"/>. <ptype> text is the
+            // fallback for files that lack the attribute.
+            place_type: get_attr(e, b"type"),
             name: String::new(),
             parent: None,
             note_refs: Vec::new(),
@@ -1454,5 +1458,75 @@ mod tests {
 
         let db = parse_xml_str(xml_first);
         assert_eq!(db.people[0].names[0].display_name, "Cher");
+    }
+
+    // -----------------------------------------------------------------------
+    // Place name/type attribute parsing
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn pname_value_attribute_is_parsed() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200">
+      <pname value="England"/>
+    </placeobj>
+  </places>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.places.len(), 1);
+        assert_eq!(db.places[0].name, "England");
+    }
+
+    #[test]
+    fn placeobj_type_attribute_is_parsed() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200" type="Country">
+      <pname value="England"/>
+    </placeobj>
+  </places>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.places.len(), 1);
+        assert_eq!(db.places[0].place_type.as_deref(), Some("Country"));
+    }
+
+    #[test]
+    fn ptype_text_still_fills_when_no_attribute() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200">
+      <ptype>City</ptype>
+      <pname value="Whiskerton"/>
+    </placeobj>
+  </places>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.places.len(), 1);
+        assert_eq!(db.places[0].place_type.as_deref(), Some("City"));
+    }
+
+    #[test]
+    fn pname_text_still_wins_when_attr_and_text_both_present() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200">
+      <pname value="England">
+        <value>Whiskerton</value>
+      </pname>
+    </placeobj>
+  </places>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.places[0].name, "Whiskerton");
     }
 }

@@ -240,4 +240,37 @@ mod tests {
         assert!(!props.contains_key("Place type"));
         assert!(!props.contains_key("Parent place"));
     }
+
+    #[test]
+    fn place_name_and_type_properties_render_from_attribute_form() {
+        // Mirrors the parser output for <pname value="England"/> together with
+        // <placeobj type="Country"/>.
+        let mut db = GrampsDatabase::new();
+        db.places.push(Place {
+            handle: "pl1".into(),
+            gramps_id: "P0000".into(),
+            place_type: Some("Country".into()),
+            name: "England".into(),
+            parent: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/places/p0000.md");
+        assert_eq!(front["title"].as_str(), Some("England"));
+        assert_eq!(
+            front["extra"]["properties"]["Name"].as_str(),
+            Some("England")
+        );
+        assert_eq!(
+            front["extra"]["properties"]["Place type"].as_str(),
+            Some("Country")
+        );
+    }
 }
