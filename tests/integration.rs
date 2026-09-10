@@ -41,6 +41,17 @@ fn run_pipeline(out: &Path, extra_args: &[&str]) {
     );
 }
 
+/// Return `true` if the `zola` binary is available on `$PATH`.
+///
+/// Build-smoke tests skip gracefully when it is absent, so `cargo test`
+/// passes on machines without Zola installed.
+fn zola_available() -> bool {
+    std::process::Command::new("zola")
+        .arg("--version")
+        .output()
+        .is_ok()
+}
+
 /// Extract the TOML frontmatter from a generated `.md` file.
 fn frontmatter(path: &Path) -> toml::Value {
     let raw = fs::read_to_string(path).expect("page file readable");
@@ -178,6 +189,52 @@ fn full_pipeline_generates_note_page_with_body() {
     // The note text is the Markdown body.
     let body = raw.split_once("\n+++\n").unwrap().1;
     assert_eq!(body, "This is a biographical note about Harry Meowser.");
+}
+
+/// ---------------------------------------------------------------------------
+/// 1b. Zola build smoke (shared base layout + stylesheet)
+/// ---------------------------------------------------------------------------
+///
+/// The generated site must build with the real `zola` binary — this is
+/// the only test that catches template `{% extends %}`/`{% block %}`
+/// breakage (e.g. a missing `base.html` in the registry) that Tera only
+/// reports at build time. Gated on `zola_available()`; without the gate
+/// `cargo test` would fail on machines without Zola.
+#[test]
+fn generated_site_builds_with_zola() {
+    if !zola_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let output = Command::new("zola")
+        .arg("build")
+        .current_dir(tmp.path())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "zola build failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The base layout links the scaffolded stylesheet, and the rendered
+    // home page carries the nav + footer the layout provides.
+    assert!(
+        tmp.path().join("public/style.css").is_file(),
+        "public/style.css missing after build"
+    );
+    let home = fs::read_to_string(tmp.path().join("public/index.html")).unwrap();
+    assert!(home.contains("rel=\"stylesheet\" href=\"/style.css\""));
+    assert!(
+        home.contains("href=\"/timeline/\""),
+        "home nav missing timeline link"
+    );
+    assert!(
+        home.contains("href=\"/search/\""),
+        "home nav missing search link"
+    );
 }
 
 /// ---------------------------------------------------------------------------

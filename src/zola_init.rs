@@ -104,6 +104,12 @@ pub fn scaffold(
         fs::write(output_dir.join("templates").join(name), content)?;
     }
 
+    // Write the base stylesheet linked from base.html.
+    fs::write(
+        output_dir.join("static").join("style.css"),
+        templates::STYLE_CSS,
+    )?;
+
     // Create content category directories.
     for category in CATEGORIES {
         fs::create_dir_all(output_dir.join("content").join(category))?;
@@ -455,6 +461,8 @@ mod tests {
         assert!(out.join("sass").is_dir());
         assert!(out.join("themes").is_dir());
         assert!(out.join("static").is_dir());
+        // The base stylesheet (linked from base.html) is scaffolded.
+        assert!(out.join("static").join("style.css").is_file());
         assert!(out.join("templates").is_dir());
         // `static/media/` is created by `copy_media()`, not by scaffold.
         for category in CATEGORIES {
