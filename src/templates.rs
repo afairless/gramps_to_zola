@@ -110,6 +110,41 @@ pub const PERSON_HTML: &str = r#"<!DOCTYPE html>
       {% endfor %}
     </ul>
     {% endif %}
+    {% if page.extra.family %}
+    <h2>Family</h2>
+    {% if page.extra.family.parents %}
+    <h3>Parents</h3>
+    <ul>
+      {% for person in page.extra.family.parents %}
+      <li><a href="{{ person.url }}">{{ person.label }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if page.extra.family.siblings %}
+    <h3>Siblings</h3>
+    <ul>
+      {% for person in page.extra.family.siblings %}
+      <li><a href="{{ person.url }}">{{ person.label }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if page.extra.family.partners %}
+    <h3>Partner(s)</h3>
+    <ul>
+      {% for person in page.extra.family.partners %}
+      <li><a href="{{ person.url }}">{{ person.label }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% if page.extra.family.children %}
+    <h3>Children</h3>
+    <ul>
+      {% for person in page.extra.family.children %}
+      <li><a href="{{ person.url }}">{{ person.label }}</a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+    {% endif %}
     {% if page.extra.links | length %}
     <h2>Links</h2>
     {% for category, links in page.extra.links %}

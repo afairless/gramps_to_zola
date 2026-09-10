@@ -130,6 +130,121 @@ fn render_one_name(name: &Name) -> String {
     format!("{label}: {rendered}")
 }
 
+/// Resolve person handles to `{ id, label, url }` rows for the family
+/// section, deduped by gramps ID in first-seen order. Dangling and
+/// non-person handles are skipped, mirroring `event_row`.
+fn family_members(g: &Generator, handles: &Vec<String>) -> Vec<toml::Value> {
+    let mut seen: Vec<String> = Vec::new();
+    let mut rows: Vec<toml::Value> = Vec::new();
+    for handle in handles {
+        let person = match g.idx.by_handle(handle) {
+            Some(obj_ref) if obj_ref.object_type == ObjectType::Person => {
+                &g.db.people[obj_ref.index]
+            }
+            _ => continue,
+        };
+        if seen.contains(&person.gramps_id) {
+            continue;
+        }
+        seen.push(person.gramps_id.clone());
+        let mut row = toml::map::Map::new();
+        row.insert("id".into(), toml::Value::String(person.gramps_id.clone()));
+        row.insert(
+            "label".into(),
+            toml::Value::String(display_name(person).to_string()),
+        );
+        row.insert(
+            "url".into(),
+            toml::Value::String(format!("/people/{}/", g.slug(&person.gramps_id))),
+        );
+        rows.push(toml::Value::Table(row));
+    }
+    rows
+}
+
+/// Build the `[extra.family]` table for a person: Parents / Siblings /
+/// Partner(s) / Children navigation computed from the person's families
+/// through the resolved index. Categories with no entries are omitted,
+/// and `None` when the person has no family at all.
+fn family_extra(g: &Generator, person: &Person) -> Option<toml::Value> {
+    let mut parents: Vec<String> = Vec::new();
+    let mut siblings: Vec<String> = Vec::new();
+    let mut partners: Vec<String> = Vec::new();
+    let mut children: Vec<String> = Vec::new();
+
+    // Child families: the parents (father then mother per family) and the
+    // other children, self excluded.
+    for family_handle in &person.child_of {
+        let family = match g.idx.by_handle(family_handle) {
+            Some(obj_ref) if obj_ref.object_type == ObjectType::Family => {
+                &g.db.families[obj_ref.index]
+            }
+            _ => continue,
+        };
+        if let Some(father) = family.father.as_deref() {
+            parents.push(father.to_string());
+        }
+        if let Some(mother) = family.mother.as_deref() {
+            parents.push(mother.to_string());
+        }
+        for child_ref in &family.child_refs {
+            if child_ref.handle == person.handle {
+                continue;
+            }
+            siblings.push(child_ref.handle.clone());
+        }
+    }
+
+    // Parent families: the *other* parent — the mother when this person is
+    // the father, the father when this person is the mother — and every
+    // child.
+    for family_handle in &person.parent_in {
+        let family = match g.idx.by_handle(family_handle) {
+            Some(obj_ref) if obj_ref.object_type == ObjectType::Family => {
+                &g.db.families[obj_ref.index]
+            }
+            _ => continue,
+        };
+        let partner = match family.father.as_deref() {
+            Some(father) if *father == person.handle => family.mother.as_deref(),
+            _ => family.father.as_deref(),
+        };
+        if let Some(partner) = partner {
+            partners.push(partner.to_string());
+        }
+        for child_ref in &family.child_refs {
+            children.push(child_ref.handle.clone());
+        }
+    }
+
+    let mut family = toml::map::Map::new();
+    let mut categories = 0;
+    let rows = family_members(g, &parents);
+    if !rows.is_empty() {
+        family.insert("parents".into(), toml::Value::Array(rows));
+        categories += 1;
+    }
+    let rows = family_members(g, &siblings);
+    if !rows.is_empty() {
+        family.insert("siblings".into(), toml::Value::Array(rows));
+        categories += 1;
+    }
+    let rows = family_members(g, &partners);
+    if !rows.is_empty() {
+        family.insert("partners".into(), toml::Value::Array(rows));
+        categories += 1;
+    }
+    let rows = family_members(g, &children);
+    if !rows.is_empty() {
+        family.insert("children".into(), toml::Value::Array(rows));
+        categories += 1;
+    }
+    if categories == 0 {
+        return None;
+    }
+    Some(toml::Value::Table(family))
+}
+
 /// Build the `[extra]` TOML table for one person page.
 fn person_extra(g: &Generator, person_index: usize, person: &Person) -> toml::Value {
     let obj_ref = ObjectRef::person(person_index);
@@ -210,6 +325,9 @@ fn person_extra(g: &Generator, person_index: usize, person: &Person) -> toml::Va
     if let Some(portrait) = portrait {
         extra.insert("portrait".into(), toml::Value::String(portrait));
     }
+    if let Some(family) = family_extra(g, person) {
+        extra.insert("family".into(), family);
+    }
     toml::Value::Table(extra)
 }
 
@@ -250,9 +368,44 @@ mod tests {
     use super::*;
     use crate::model::{DateVal, MediaObject, Name};
 
-    /// A small database: three people, a birth event for one of them, and
-    /// a family in which one person is a child. The third person carries
-    /// two names (Birth Name + Married Name) with extras.
+    /// A person with a single Birth Name and no events, notes, or media.
+    fn named_person(
+        handle: &str,
+        gramps_id: &str,
+        gender: Gender,
+        first_name: &str,
+        surname: &str,
+        child_of: Vec<String>,
+        parent_in: Vec<String>,
+    ) -> Person {
+        Person {
+            handle: handle.to_string(),
+            gramps_id: gramps_id.to_string(),
+            gender,
+            names: vec![Name {
+                name_type: Some("Birth Name".into()),
+                first_name: Some(first_name.to_string()),
+                surname: Some(surname.to_string()),
+                call_name: None,
+                suffix: None,
+                title: None,
+                display_name: format!("{first_name} {surname}"),
+            }],
+            event_refs: vec![],
+            child_of,
+            parent_in,
+            note_refs: vec![],
+            media_refs: vec![],
+        }
+    }
+
+    /// A small database in a three-generation shape: a grandparent family
+    /// (George + Greta, children Harry and Dolly) recorded under two family
+    /// entries, and a parent family (Harry + Jane, children Tom and Kit).
+    /// Harry (I0000) is therefore a child in two families and a parent in
+    /// one — the setup for the family-relationship tests. Molly (I0001)
+    /// and Anna (I0002) stay unconnected; Anna carries two names (Birth
+    /// Name + Married Name) with extras.
     fn sample_db() -> GrampsDatabase {
         let mut db = GrampsDatabase::new();
         db.people.push(Person {
@@ -301,8 +454,8 @@ mod tests {
                     role: None,
                 },
             ],
-            child_of: vec!["f1".into()],
-            parent_in: vec![],
+            child_of: vec!["f0".into(), "f1".into()],
+            parent_in: vec!["f2".into()],
             note_refs: vec![],
             media_refs: vec![],
         });
@@ -336,17 +489,131 @@ mod tests {
             note_refs: vec![],
             media_refs: vec![],
         });
+
+        // Generation 1 — grandparents (recorded under two family entries).
+        db.people.push(named_person(
+            "p0",
+            "I0100",
+            Gender::Male,
+            "George",
+            "Meowser",
+            vec![],
+            vec!["f0".into(), "f1".into()],
+        ));
+        db.people.push(named_person(
+            "p3",
+            "I0101",
+            Gender::Female,
+            "Greta",
+            "Meowser",
+            vec![],
+            vec!["f0".into(), "f1".into()],
+        ));
+        // Generation 2 — Dolly (I0102), Harry's sibling (I0000).
+        db.people.push(named_person(
+            "p5",
+            "I0102",
+            Gender::Female,
+            "Dolly",
+            "Meowser",
+            vec!["f0".into(), "f1".into()],
+            vec![],
+        ));
+        // Generation 3 — Jane and the two children.
+        db.people.push(named_person(
+            "p6",
+            "I0103",
+            Gender::Female,
+            "Jane",
+            "Furball",
+            vec![],
+            vec!["f2".into()],
+        ));
+        db.people.push(named_person(
+            "p7",
+            "I0104",
+            Gender::Male,
+            "Tom",
+            "Meowser",
+            vec!["f2".into()],
+            vec![],
+        ));
+        db.people.push(named_person(
+            "p8",
+            "I0105",
+            Gender::Female,
+            "Kit",
+            "Meowser",
+            vec!["f2".into()],
+            vec![],
+        ));
+
+        // Grandparent family: George + Greta, children Harry and Dolly.
         db.families.push(crate::model::Family {
-            handle: "f1".into(),
+            handle: "f0".into(),
             gramps_id: "F0000".into(),
             rel_type: "Married".into(),
-            father: Some("p3".into()),
-            mother: None,
-            child_refs: vec![crate::model::ChildRef {
-                handle: "p2".into(),
-                father_rel: None,
-                mother_rel: None,
-            }],
+            father: Some("p0".into()),
+            mother: Some("p3".into()),
+            child_refs: vec![
+                crate::model::ChildRef {
+                    handle: "p2".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+                crate::model::ChildRef {
+                    handle: "p5".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+            ],
+            event_refs: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        // The same couple under a second family entry — parents and
+        // siblings must dedupe across Harry's child_of families.
+        db.families.push(crate::model::Family {
+            handle: "f1".into(),
+            gramps_id: "F0001".into(),
+            rel_type: "Married".into(),
+            father: Some("p0".into()),
+            mother: Some("p3".into()),
+            child_refs: vec![
+                crate::model::ChildRef {
+                    handle: "p2".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+                crate::model::ChildRef {
+                    handle: "p5".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+            ],
+            event_refs: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        // Parent family: Harry + Jane, children Tom and Kit.
+        db.families.push(crate::model::Family {
+            handle: "f2".into(),
+            gramps_id: "F0002".into(),
+            rel_type: "Married".into(),
+            father: Some("p2".into()),
+            mother: Some("p6".into()),
+            child_refs: vec![
+                crate::model::ChildRef {
+                    handle: "p7".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+                crate::model::ChildRef {
+                    handle: "p8".into(),
+                    father_rel: None,
+                    mother_rel: None,
+                },
+            ],
             event_refs: vec![],
             note_refs: vec![],
             media_refs: vec![],
@@ -425,12 +692,24 @@ mod tests {
         let markdown = raw.split_once("\n+++\n").unwrap().1;
         let lines: Vec<&str> = markdown.lines().collect();
         assert_eq!(
-            lines[0], "- [Harry Meowser (I0000)](/people/i0000/)",
-            "same surname sorts by gramps ID"
+            lines[0], "- [Jane Furball (I0103)](/people/i0103/)",
+            "Furball sorts before every Meowser"
         );
-        assert_eq!(lines[1], "- [Molly Meowser (I0001)](/people/i0001/)");
         assert_eq!(
-            lines[2], "- [Anna Powers (I0002)](/people/i0002/)",
+            lines[1], "- [Dolly Meowser (I0102)](/people/i0102/)",
+            "same surname sorts by first name"
+        );
+        assert_eq!(lines[2], "- [George Meowser (I0100)](/people/i0100/)");
+        assert_eq!(lines[3], "- [Greta Meowser (I0101)](/people/i0101/)");
+        assert_eq!(
+            lines[4], "- [Harry Meowser (I0000)](/people/i0000/)",
+            "same surname and first name sort by gramps ID"
+        );
+        assert_eq!(lines[5], "- [Kit Meowser (I0105)](/people/i0105/)");
+        assert_eq!(lines[6], "- [Molly Meowser (I0001)](/people/i0001/)");
+        assert_eq!(lines[7], "- [Tom Meowser (I0104)](/people/i0104/)");
+        assert_eq!(
+            lines[8], "- [Anna Powers (I0002)](/people/i0002/)",
             "later surname sorts after Meowser"
         );
     }
@@ -640,6 +919,104 @@ mod tests {
         assert!(props.contains_key("Gender"));
         assert!(!props.contains_key("Birth"));
         assert!(!props.contains_key("Death"));
+    }
+
+    #[test]
+    fn person_page_parents_from_child_of() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Harry is a child in two grandparent families; the parents must
+        // dedupe to George + Greta, in father → mother order.
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let parents = front["extra"]["family"]["parents"].as_array().unwrap();
+        assert_eq!(parents.len(), 2, "both parents listed exactly once");
+        assert_eq!(parents[0]["id"].as_str(), Some("I0100"));
+        assert_eq!(parents[0]["label"].as_str(), Some("George Meowser"));
+        assert_eq!(parents[0]["url"].as_str(), Some("/people/i0100/"));
+        assert_eq!(parents[1]["id"].as_str(), Some("I0101"));
+        assert_eq!(parents[1]["label"].as_str(), Some("Greta Meowser"));
+        assert_eq!(parents[1]["url"].as_str(), Some("/people/i0101/"));
+    }
+
+    #[test]
+    fn person_page_siblings_exclude_self_and_dedupe() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Dolly is a sibling in both of Harry's child families; she must
+        // appear once, and Harry must not appear as his own sibling.
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let siblings = front["extra"]["family"]["siblings"].as_array().unwrap();
+        assert_eq!(siblings.len(), 1, "sibling deduped across two families");
+        assert_eq!(siblings[0]["id"].as_str(), Some("I0102"));
+        assert_eq!(siblings[0]["label"].as_str(), Some("Dolly Meowser"));
+        assert_eq!(siblings[0]["url"].as_str(), Some("/people/i0102/"));
+    }
+
+    #[test]
+    fn person_page_partners_from_parent_in() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Harry is the father of F0002, so the only partner is Jane.
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let partners = front["extra"]["family"]["partners"].as_array().unwrap();
+        assert_eq!(partners.len(), 1, "the other parent only, never self");
+        assert_eq!(partners[0]["id"].as_str(), Some("I0103"));
+        assert_eq!(partners[0]["label"].as_str(), Some("Jane Furball"));
+        assert_eq!(partners[0]["url"].as_str(), Some("/people/i0103/"));
+    }
+
+    #[test]
+    fn person_page_children_from_parent_in() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Both children of the parent family are listed, linked.
+        let front = frontmatter_of(&g, "content/people/i0000.md");
+        let children = front["extra"]["family"]["children"].as_array().unwrap();
+        assert_eq!(children.len(), 2, "both children listed");
+        assert_eq!(children[0]["id"].as_str(), Some("I0104"));
+        assert_eq!(children[0]["label"].as_str(), Some("Tom Meowser"));
+        assert_eq!(children[0]["url"].as_str(), Some("/people/i0104/"));
+        assert_eq!(children[1]["id"].as_str(), Some("I0105"));
+        assert_eq!(children[1]["label"].as_str(), Some("Kit Meowser"));
+        assert_eq!(children[1]["url"].as_str(), Some("/people/i0105/"));
+    }
+
+    #[test]
+    fn isolated_person_omits_family() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        // Molly (I0001) has no child_of or parent_in families.
+        let front = frontmatter_of(&g, "content/people/i0001.md");
+        let extra = front["extra"].as_table().unwrap();
+        assert!(
+            !extra.contains_key("family"),
+            "person with no families must not emit extra.family"
+        );
     }
 
     #[test]
