@@ -1,43 +1,76 @@
-# Implementation Plan: Surface the Full Gramps Dataset
+# Implementation Plan: Natural-Language Labels for Every Gramps Object Reference
 
-Source: `docs/research/surface-full-gramps-data-plan.md`
+Source: `docs/research/natural-language-reference-labels-plan.md`
 
-Full Phase 2 bundle: fix every parser defect (name display fallback, name/place/note type attributes, event years), allow absolute media paths, surface hidden fields (event roles, child relations, name extras), render images (media pages + person portraits), add family navigation + chronological timeline, enable search, add basic styling, and regression-net everything with a realistic fixture.
+Phase 3: every cross-reference to a Gramps object on the generated site shows the
+Gramps ID **and** a human-language description. Covers `[extra.links]` /
+`[extra.referenced_by]` on all 8 item-page types, all 8 section indexes, the family
+page's Father/Mother properties, and the event / note / family page titles (removing
+the h1 double-ID wart). Root cause is `links_table()` in `src/generator/mod.rs`,
+which labels every link entry with the bare Gramps ID; section indexes and page
+titles are individually deficient. Scope and format decisions were confirmed by the
+user on 2026-09-10 (see the plan's Status section).
 
 ## Prerequisites
 
-- Workspace clean (`git status` clean except this plan + TODO, all existing tests pass).
+- Workspace clean except this plan + `TODO.md`; all existing tests pass
+  (currently: `docs/research/natural-language-reference-labels-plan.md` untracked).
 - Rust toolchain with `cargo test`, `cargo clippy --all-targets --all-features -- -D warnings`, `cargo fmt --check`.
-- Follow **incremental-development** per step: implement → test → verify → commit, never start step N+1 with failing tests.
+- Follow **incremental-development** per step: implement → test → verify → commit,
+  never start step N+1 with failing tests.
 
 ## Steps
 
 | # | Commit message | Logical unit | Key deliverables | Tests |
 | --- | --- | --- | --- | --- |
-| 1 | `fix(parser): fall back to joined first+surname for display names and parse name type attribute` | Name display fallback + name type parsing | `src/parser.rs` (NameBuilder: read `type` attr; build `"First Surname"` fallback) | Unit |
-| 2 | `fix(parser): read pname value attribute and placeobj type attribute` | Place name/type attribute parsing | `src/parser.rs` (`pname`/`placeobj` arms), `src/generator/place.rs` (property tests) | Unit |
-| 3 | `fix(parser): read note type attribute` | Note type attribute parsing | `src/parser.rs` (NoteBuilder `type` attr, text target wins-only-if-empty) | Unit |
-| 4 | `feat(parser): parse event years with chrono and syear fallback` | Event year parsing | `src/parser.rs` (`parse_year`, `syear_raw`, dateval end), `src/generator/event.rs` (ordering + syear-only display) | Unit, property-based |
-| 5 | `fix(media): copy readable absolute media paths by default` | Absolute media path copying | `src/zola_init.rs` (`copy_one_media` absolute branch + self-copy guard), `README.md` media bullet | Unit |
-| 6 | `feat(generator): prefer Birth Name for person titles/sort and label all names` | Birth Name preference + shared name helpers | `src/generator/name.rs` (new shared `preferred_name`/`display_name`/`sort_key`), `src/generator/person.rs` (`names_display` with type labels) | Unit |
-| 7 | `feat(generator): list all life events with roles on person pages` | Person life events list | `src/generator/person.rs` (`extra.events`), `src/templates.rs` (`person.html` heading + role chips) | Unit |
-| 8 | `feat(generator): show child relationship types on family pages` | Family children relations | `src/generator/family.rs` (`extra.children` with `rel`), `src/templates.rs` (`family.html`) | Unit |
-| 9 | `feat(templates): render images on media pages and portraits on persons` | Image / portrait rendering | `src/zola_init.rs` (shared `media_copy_target`), `src/generator/media.rs` (`extra.image`), `src/generator/person.rs` (`extra.portrait`), `src/generator/mod.rs`, `src/main.rs`, `src/templates.rs` | Unit, smoke |
-| 10 | `feat(generator): add family relationships to person pages` | Family navigation (parents/siblings/partners/children) | `src/generator/person.rs` (`extra.family`), `src/templates.rs` (`person.html` Family section) | Unit |
-| 11 | `feat(timeline): add chronological site-wide timeline page` | Timeline generator | `src/generator/timeline.rs` (new), `src/generator/mod.rs`, `src/generator/home.rs` (Timeline link) | Unit, integration |
-| 12 | `feat(search): enable search index and add search page` | Search index + page | `src/zola_init.rs` (`build_search_index = true`), `src/generator/search.rs` (new), `src/templates.rs` (`search.html`), `src/generator/mod.rs`, `src/main.rs` | Unit, smoke, integration |
-| 13 | `feat(templates): extract shared base layout and add basic stylesheet` | Base layout + stylesheet | `src/templates.rs` (`base.html`, 11 pages extend it, TEMPLATES.len() → 12), `src/zola_init.rs` (`static/style.css`), gated `zola build` smoke in integration | Smoke, integration |
-| 14 | `test: add realistic fixture and end-to-end assertions` | Realistic fixture + end-to-end suite | `tests/fixtures/realistic.gramps` (new, hermetic `@ABS_MEDIA@` substitution), `tests/fixtures/photos/` (reuse), `tests/integration.rs` | Integration |
-| 15 | `docs: update README for media behavior and new features` | README rewrite | `README.md` (media behavior, security trust model, generated artefacts, features moved to done) | — |
+| 1 | `feat(generator): add shared label and event-participant helpers` | Shared label helpers | `src/generator/label.rs` (new: `note_preview`, `family_description`, `media_description`, `event_participants`, `event_description`, `object_description`, `link_label`); `src/generator/timeline.rs` refactored to consume `event_participants` (behavior identical) | Unit |
+| 2 | `feat(generator): elaborate links and referenced-by labels site-wide` | Links / Referenced-by labels | `src/generator/mod.rs` (`links_table` takes `idx`, labels via `link_label`; 16 call sites updated), `src/generator/person.rs` (people-index label routed through `link_label` — dedupes unnamed `I0005 (I0005)`), `tests/integration.rs` | Unit, integration |
+| 3 | `feat(generator): add participant names to event labels and titles` | Event index labels + page titles | `src/generator/event.rs` (`index_label` via `link_label`, page title = `event_description`); `tests/fixtures/realistic.gramps` role changes on `E0004` (Harry `Family`→`Primary`, Luna `Family`→`Witness`) + knock-on assertions | Unit, integration |
+| 4 | `feat(generator): show note previews in section index and page titles` | Note index previews + page titles | `src/generator/note.rs` (index line via `link_label` with `note_preview(text, 12)`; title `"{type}: {preview}"` with fallbacks) | Unit, integration |
+| 5 | `feat(generator): elaborate family index, properties, and page title` | Family index labels, Father/Mother, title | `src/generator/family.rs` (index label + title via `family_description`; Father/Mother properties via `display_name` with ID-suffix dedupe; drop `person_display_for_handle` / `family_display_name`) | Unit, integration |
+| 6 | `feat(templates): drop redundant gramps-id chip when title is the id` | H1 chip template guard | `src/templates.rs` (all 8 item templates render the `({{ gramps_id }})` span only when `page.title != page.extra.gramps_id`) | Smoke |
+| 7 | `feat(generator): fall back to media file name in titles and labels` | Media description fallback | `src/generator/media.rs` (`display_title` falls back to file name before ID; index/title via `media_description`) | Unit |
+| 8 | `docs: document natural-language reference labels` | README update + full verification | `README.md` (frontmatter example labels, descriptive titles note); regenerate both fixtures and `zola build` | — |
 
 ## Ordering rationale
 
-1. **Steps 1–4 (parser fidelity) first** — every later page renders person/place/event data, so the underlying data must be correct first.
-2. **Step 5 (media) before Step 9 (images)** — `<img>` tags are only meaningful once files reach `static/media/`.
-3. **Steps 6–9 (display) build on the parser** — Birth-Name preference (6) depends on the `type` attr fix (1); Step 9 depends on Step 5's copy decision.
-4. **Steps 10–11 (navigation/timeline) after display** — they reuse the shared name helpers (6) and reverse-link index; Step 11 needs Step 4's years.
-5. **Steps 12–13 (search/styling) last** — Step 13 refactors every template; Step 12's nav link lands in the Step 13 base layout.
-6. **Steps 14–15 (fixture + README) final** — the fixture pins frontmatter shapes that Steps 6–12 change.
+1. **Step 1 (shared helpers) first** — `link_label`, `event_description`,
+   `family_description`, `media_description`, and `note_preview` are consumed by
+   every later step; `event_participants` is extracted from the timeline so
+   Step 3 can reuse it without behavior change.
+2. **Step 2 (links tables) next** — `links_table` is the single site-wide fix and
+   feeds the lower-on-the-page Links / Referenced-by sections on every item page;
+   the people-index dedupe piggybacks on `link_label`.
+3. **Steps 3–5 (per-type generators) after** — each swaps its index label and page
+   title to the shared helpers; Step 3 also extends the realistic fixture so the
+   `& N other(s)` branch is exercised end-to-end (unit-tested only today).
+4. **Step 6 (template guard) after the titles** — only makes sense once titles are
+   meaningful; it sanitizes the remaining bare-ID fallback cases and any unnamed
+   persons.
+5. **Step 7 (media) next** — `media_description` fallback for objects without a
+   description; links labels already handled by Step 2.
+6. **Step 8 (docs + verification) final** — pins the new label shapes in README and
+   re-runs the full toolchain plus a real `zola build` on both fixtures.
+
+## Edge-case behavior (see plan for the full table)
+
+- Event labels: Primary-role people joined `" & "`, plus `" & N other(s)"` when
+  non-Primary people exist; fallback to all participants, then event description,
+  then bare event type.
+- Family labels: both parents → one parent → first child → bare ID; unnamed members
+  skipped; duplicate father == mother rendered once.
+- Note preview: first ~12 words, whitespace-collapsed, `…` only when truncated;
+  empty notes fall back to the bare ID.
+- The `(<id>)` suffix is dropped whenever the description is empty **or equals the
+  Gramps ID** — never `I0000 (I0000)` — in link labels, index lines, properties,
+  and titles alike.
+
+## Out of scope (deferred, noted in plan)
+
+- Family nav rows / family children rows `(ID)` suffix (template-only change).
+- Timeline bullet IDs (already fully elaborated).
+- Search semantics (events/notes/families gain searchability implicitly via their
+  new titles).
 
 ## Verification
 
@@ -49,11 +82,19 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 ```
 
-After every generation-touching step (end-to-end sanity):
+Final end-to-end (Step 8):
 
 ```bash
-cargo run --release /home/tr/Documents/gramps_examples/data.gramps /tmp/phase2-site
-cd /tmp/phase2-site && zola build
+cargo run --release tests/fixtures/minimal.gramps /tmp/labels-minimal
+cd /tmp/labels-minimal && zola build
+cargo run --release tests/fixtures/realistic.gramps /tmp/labels-realistic
 ```
 
-Confirm real names/place types appear in `public/` (People index shows no blank entries, places show names + types).
+Inspect: Events index shows `Birth of Harry Meowser (E0000)`-style lines (incl.
+`Marriage of Harry Meowser & 1 other (E0004)`); Notes index shows previews (empty
+notes `- [N0000]`); no bare `E…`/`N…`/`I…` labels remain in any
+`content/*/*.md` `label` field; h1s read `Birth of Harry Meowser (E0000)`,
+`General: This is a biographical note about Harry Meowser. (N0000)`,
+`Tom Meowser & Jane Meowser (F0000)`; no page or index line doubles its ID
+(`grep -rnE '\([A-Z][0-9]+ \(' content/ public/` finds nothing); the idempotency
+test (`pipeline_output_is_idempotent`) still passes.
