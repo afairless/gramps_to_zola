@@ -514,3 +514,271 @@ fn url_to_content_path(url: &str) -> PathBuf {
         path
     }
 }
+
+/// ---------------------------------------------------------------------------
+/// 5. Realistic fixture (data.gramps encoding)
+/// ---------------------------------------------------------------------------
+///
+/// Materialize `tests/fixtures/realistic.gramps` into `dir`:
+///
+/// * copy `photos/harry_meowser.jpg` next to it, so the fixture's
+///   relative media path resolves exactly like the checked-in file's;
+/// * create a real absolute media file and substitute the `@ABS_MEDIA@`
+///   placeholder (a checked-in XML file cannot point at a runtime temp
+///   file, so the absolute-copy assertion stays hermetic).
+///
+/// Returns the materialized fixture path.
+fn materialize_realistic_fixture(dir: &Path) -> PathBuf {
+    // Relative media path: resolved against the fixture's own directory.
+    let photos = dir.join("photos");
+    fs::create_dir_all(&photos).unwrap();
+    fs::copy(
+        "tests/fixtures/photos/harry_meowser.jpg",
+        photos.join("harry_meowser.jpg"),
+    )
+    .unwrap();
+
+    // Absolute media path: the @ABS_MEDIA@ placeholder target.
+    let abs_photo = dir.join("luna_furball.png");
+    fs::write(&abs_photo, b"PNG").unwrap();
+
+    let xml = fs::read_to_string("tests/fixtures/realistic.gramps").unwrap();
+    assert!(
+        xml.contains("@ABS_MEDIA@"),
+        "realistic.gramps must carry the @ABS_MEDIA@ placeholder"
+    );
+    let materialized = xml.replace("@ABS_MEDIA@", &abs_photo.display().to_string());
+    let path = dir.join("realistic.gramps");
+    fs::write(&path, materialized).unwrap();
+    path
+}
+
+/// The realistic fixture must surface the full dataset: Birth-Name
+/// display fallback + labelled names, attribute-form place/note types,
+/// chronological event index, event roles, family navigation, child
+/// relationship types, images (portrait + media pages) and the absolute
+/// media copy — every Phase 2 parser/display fix at once.
+#[test]
+fn realistic_fixture_surfaces_full_dataset() {
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = materialize_realistic_fixture(tmp.path());
+
+    let site = tmp.path().join("site");
+    let output = binary().arg(&fixture).arg(&site).output().unwrap();
+    assert!(
+        output.status.success(),
+        "pipeline failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // --- Person: Birth-Name preference, name fallback, labelled names,
+    // portrait, life events with roles, family navigation ---
+    let person = frontmatter(&site.join("content/people/i0000.md"));
+    assert_eq!(person["title"].as_str(), Some("Harry Meowser"));
+    assert_eq!(person["template"].as_str(), Some("person.html"));
+    assert_eq!(person["extra"]["gramps_id"].as_str(), Some("I0000"));
+    assert_eq!(
+        person["extra"]["portrait"].as_str(),
+        Some("/media/harry_meowser.jpg")
+    );
+
+    let props = &person["extra"]["properties"];
+    assert_eq!(props["Gender"].as_str(), Some("Male"));
+    assert_eq!(props["Birth"].as_str(), Some("2000-03, Whiskerton"));
+    assert_eq!(
+        props["Names"].as_str(),
+        Some("Birth Name: Harry (Haz) Meowser Jr.; Married Name: Harry Furball")
+    );
+
+    let events = person["extra"]["events"].as_array().unwrap();
+    assert_eq!(events.len(), 2, "birth + marriage events expected");
+    assert_eq!(events[0]["type"].as_str(), Some("Birth"));
+    assert_eq!(events[0]["date"].as_str(), Some("2000-03"));
+    assert_eq!(events[0]["place"].as_str(), Some("Whiskerton"));
+    assert_eq!(events[0]["role"].as_str(), Some("Primary"));
+    assert_eq!(events[0]["url"].as_str(), Some("/events/e0003/"));
+    assert_eq!(events[1]["type"].as_str(), Some("Marriage"));
+    assert_eq!(events[1]["role"].as_str(), Some("Family"));
+
+    let family = &person["extra"]["family"];
+    let parents = family["parents"].as_array().unwrap();
+    assert_eq!(parents.len(), 2, "father + mother");
+    assert_eq!(parents[0]["label"].as_str(), Some("Tom Meowser"));
+    assert_eq!(parents[1]["label"].as_str(), Some("Jane Meowser"));
+    assert!(
+        family.get("siblings").is_none(),
+        "Harry is an only child; siblings must be omitted"
+    );
+    let partners = family["partners"].as_array().unwrap();
+    assert_eq!(partners.len(), 1);
+    assert_eq!(partners[0]["label"].as_str(), Some("Luna Furball"));
+    let children = family["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(children[0]["label"].as_str(), Some("Kitty Meowser"));
+    assert_eq!(children[0]["url"].as_str(), Some("/people/i0004/"));
+
+    // The people index renders the fallback display name, never blank.
+    let people_index = fs::read_to_string(site.join("content/people/_index.md")).unwrap();
+    assert!(people_index.contains("- [Harry Meowser (I0000)](/people/i0000/)"));
+
+    // --- Family pages: child relationship text ---
+    let f0000 = frontmatter(&site.join("content/families/f0000.md"));
+    let children = f0000["extra"]["children"].as_array().unwrap();
+    assert_eq!(children.len(), 1);
+    assert_eq!(
+        children[0]["rel"].as_str(),
+        Some("father: Birth, mother: Adopted"),
+        "differing father/mother relations must join both"
+    );
+    let f0001 = frontmatter(&site.join("content/families/f0001.md"));
+    let children = f0001["extra"]["children"].as_array().unwrap();
+    assert_eq!(
+        children[0]["rel"].as_str(),
+        Some("Birth"),
+        "equal father/mother relations render once"
+    );
+
+    // --- Places: attribute-form pname and placeobj type ---
+    let p0000 = frontmatter(&site.join("content/places/p0000.md"));
+    assert_eq!(p0000["title"].as_str(), Some("Whiskerton"));
+    assert_eq!(
+        p0000["extra"]["properties"]["Name"].as_str(),
+        Some("Whiskerton")
+    );
+    assert_eq!(
+        p0000["extra"]["properties"]["Place type"].as_str(),
+        Some("Village")
+    );
+    let p0001 = frontmatter(&site.join("content/places/p0001.md"));
+    assert_eq!(p0001["title"].as_str(), Some("England"));
+    assert_eq!(
+        p0001["extra"]["properties"]["Place type"].as_str(),
+        Some("Country")
+    );
+
+    // --- Notes: attribute-form and text-form types ---
+    let n0000 = frontmatter(&site.join("content/notes/n0000.md"));
+    assert_eq!(
+        n0000["extra"]["properties"]["Note type"].as_str(),
+        Some("Person Note")
+    );
+    let n0001 = frontmatter(&site.join("content/notes/n0001.md"));
+    assert_eq!(
+        n0001["extra"]["properties"]["Note type"].as_str(),
+        Some("General")
+    );
+
+    // --- Events: chronological index (year from full ISO, partial and
+    // free-text dates) ---
+    let events_index = fs::read_to_string(site.join("content/events/_index.md")).unwrap();
+    let lines: Vec<&str> = events_index
+        .split_once("\n+++\n")
+        .unwrap()
+        .1
+        .lines()
+        .collect();
+    assert_eq!(lines.len(), 7, "one line per fixture event");
+    assert_eq!(lines[0], "- [Birth (E0000)](/events/e0000/)");
+    assert_eq!(lines[1], "- [Birth (E0001)](/events/e0001/)");
+    assert_eq!(lines[2], "- [Marriage (E0002)](/events/e0002/)");
+    // Partial (2000-03) and free-text (about 1980) years sort correctly.
+    assert_eq!(lines[3], "- [Birth (E0003)](/events/e0003/)");
+    assert_eq!(lines[4], "- [Death (E0005)](/events/e0005/)");
+    assert_eq!(lines[5], "- [Marriage (E0004)](/events/e0004/)");
+    assert_eq!(lines[6], "- [Birth (E0006)](/events/e0006/)");
+
+    // The event page shows the raw date, not a fabricated full date.
+    let e0003 = frontmatter(&site.join("content/events/e0003.md"));
+    assert_eq!(e0003["title"].as_str(), Some("Birth"));
+    assert_eq!(
+        e0003["extra"]["properties"]["Date"].as_str(),
+        Some("2000-03")
+    );
+
+    // --- Media: image URLs only for files that actually get copied ---
+    let m0000 = frontmatter(&site.join("content/media/m0000.md"));
+    assert_eq!(
+        m0000["extra"]["image"].as_str(),
+        Some("/media/harry_meowser.jpg")
+    );
+    let m0001 = frontmatter(&site.join("content/media/m0001.md"));
+    assert_eq!(
+        m0001["extra"]["image"].as_str(),
+        Some("/media/luna_furball.png"),
+        "absolute media must be copied and rendered"
+    );
+    let copied = fs::read(site.join("static/media/luna_furball.png")).unwrap();
+    assert_eq!(copied, b"PNG", "absolute media must reach static/media/");
+    assert!(site.join("static/media/harry_meowser.jpg").is_file());
+
+    // --- Timeline: chronological, people resolved to display names ---
+    let timeline = fs::read_to_string(site.join("content/timeline/_index.md")).unwrap();
+    let lines: Vec<&str> = timeline.split_once("\n+++\n").unwrap().1.lines().collect();
+    assert_eq!(lines.len(), 7, "one timeline bullet per fixture event");
+    assert_eq!(
+        lines[0],
+        "- **1975-03-10** Birth — Whiskerton: Tom Meowser (Primary)"
+    );
+    assert_eq!(
+        lines[1],
+        "- **about 1980** Birth — England: Luna Furball (Primary)"
+    );
+    assert_eq!(
+        lines[2],
+        "- **1999-06-12** Marriage — England: Tom Meowser (Family), Jane Meowser (Family)"
+    );
+    assert_eq!(
+        lines[3],
+        "- **2000-03** Birth — Whiskerton: Harry Meowser (Primary)"
+    );
+    assert_eq!(
+        lines[5],
+        "- **2021-08-15** Marriage — England: Harry Meowser (Family), Luna Furball (Family)"
+    );
+    assert_eq!(
+        lines[6],
+        "- **2022-05-01** Birth — Whiskerton: Kitty Meowser (Primary)"
+    );
+
+    // --- Search index enabled ---
+    let config: toml::Value =
+        toml::from_str(&fs::read_to_string(site.join("zola.toml")).unwrap()).unwrap();
+    assert_eq!(config["build_search_index"].as_bool(), Some(true));
+}
+
+/// The realistic fixture's generated site must build with the real `zola`
+/// binary (gated on availability, like `generated_site_builds_with_zola`).
+#[test]
+fn realistic_site_builds_with_zola() {
+    if !zola_available() {
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let fixture = materialize_realistic_fixture(tmp.path());
+    let site = tmp.path().join("site");
+    let output = binary().arg(&fixture).arg(&site).output().unwrap();
+    assert!(
+        output.status.success(),
+        "pipeline failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    let build = Command::new("zola")
+        .arg("build")
+        .current_dir(&site)
+        .output()
+        .unwrap();
+    assert!(
+        build.status.success(),
+        "zola build failed: {}",
+        String::from_utf8_lossy(&build.stderr)
+    );
+    // The rendered person page carries the Birth-Name title and portrait.
+    let person_html = fs::read_to_string(site.join("public/people/i0000/index.html")).unwrap();
+    assert!(person_html.contains("Harry Meowser"));
+    assert!(person_html.contains("/media/harry_meowser.jpg"));
+    // The linked note renders on its own page with the attribute-form type.
+    let note_html = fs::read_to_string(site.join("public/notes/n0000/index.html")).unwrap();
+    assert!(note_html.contains("Biography of Harry Meowser."));
+    assert!(note_html.contains("Person Note"));
+}

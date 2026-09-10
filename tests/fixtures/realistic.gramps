@@ -1,0 +1,205 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE database PUBLIC "-//Gramps//DTD Gramps XML 1.7.1//EN"
+  "http://gramps-project.org/xml/1.7.1/grampsxml.dtd">
+<!--
+  Realistic fixture: a trimmed, self-contained mirror of the *encoding*
+  of a real Gramps export (gramps_examples/data.gramps), exercising the
+  parser defects the Phase 2 bundle fixed:
+
+    - <name type="Birth Name"> with NO display/sort attributes
+      (display falls back to first + surname) and a second
+      "Married Name" with a <call> nickname and <suffix>
+    - <pname value="..."/> attribute form and <placeobj type="..."/>,
+      instead of the <pname><value>text</value></pname> text form
+    - <note type="Person Note"/> attribute form
+    - childref fatherrel/motherrel ("Birth"/"Adopted" — differing) and
+      equal "Birth"/"Birth")
+    - events mixing a full ISO date, a partial date ("2000-03"), and a
+      free-text date ("about 1980")
+    - one media file with a relative path (photos/harry_meowser.jpg,
+      reused from the minimal fixture) and one with an ABSOLUTE path,
+      written hermetically by the test via the @ABS_MEDIA@ placeholder
+      (a checked-in XML file cannot point at a runtime temp file)
+-->
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <header>
+    <created date="2025-01-01" version="1.7.1"/>
+    <researcher>
+      <name>Test Researcher</name>
+    </researcher>
+  </header>
+
+  <!-- ================================================================ -->
+  <!-- Notes                                                              -->
+  <!-- ================================================================ -->
+  <notes>
+    <note handle="_n001" id="N0000" change="1704067200" type="Person Note">
+      <text>Biography of Harry Meowser.</text>
+      <styling/>
+    </note>
+    <note handle="_n002" id="N0001" change="1704067200">
+      <text>Household notes for the Meowser family.</text>
+      <styling/>
+      <notetype>General</notetype>
+    </note>
+  </notes>
+
+  <!-- ================================================================ -->
+  <!-- Events                                                             -->
+  <!-- ================================================================ -->
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="1975-03-10" quality="calculated"/>
+      <description>Birth of Tom Meowser</description>
+      <place hlink="_pl001"/>
+    </event>
+    <event handle="_e002" id="E0001" change="1704067200">
+      <type>Birth</type>
+      <dateval val="about 1980" quality="estimated"/>
+      <description>Birth of Luna Furball</description>
+      <place hlink="_pl002"/>
+    </event>
+    <event handle="_e003" id="E0002" change="1704067200">
+      <type>Marriage</type>
+      <dateval val="1999-06-12" quality="calculated"/>
+      <description>Marriage of Tom and Jane Meowser</description>
+      <place hlink="_pl002"/>
+    </event>
+    <event handle="_e004" id="E0003" change="1704067200">
+      <type>Birth</type>
+      <dateval val="2000-03" quality="calculated"/>
+      <description>Birth of Harry Meowser</description>
+      <place hlink="_pl001"/>
+    </event>
+    <event handle="_e005" id="E0004" change="1704067200">
+      <type>Marriage</type>
+      <dateval val="2021-08-15" quality="calculated"/>
+      <description>Marriage of Harry Meowser and Luna Furball</description>
+      <place hlink="_pl002"/>
+    </event>
+    <event handle="_e006" id="E0005" change="1704067200">
+      <type>Death</type>
+      <dateval val="2020-11-02" quality="calculated"/>
+      <description>Death of Tom Meowser</description>
+      <place hlink="_pl001"/>
+    </event>
+    <event handle="_e007" id="E0006" change="1704067200">
+      <type>Birth</type>
+      <dateval val="2022-05-01" quality="calculated"/>
+      <description>Birth of Kitty Meowser</description>
+      <place hlink="_pl001"/>
+    </event>
+  </events>
+
+  <!-- ================================================================ -->
+  <!-- People                                                             -->
+  <!-- ================================================================ -->
+  <people>
+    <person handle="_p001" id="I0000" change="1704067200">
+      <gender>M</gender>
+      <name alt="0" type="Birth Name">
+        <first>Harry</first>
+        <call>Haz</call>
+        <surname>Meowser</surname>
+        <suffix>Jr.</suffix>
+      </name>
+      <name alt="1" type="Married Name">
+        <first>Harry</first>
+        <surname>Furball</surname>
+      </name>
+      <eventref hlink="_e004" role="Primary"/>
+      <eventref hlink="_e005" role="Family"/>
+      <childof hlink="_f001"/>
+      <parentin hlink="_f002"/>
+      <objref hlink="_m001"/>
+      <noteref hlink="_n001"/>
+    </person>
+    <person handle="_p002" id="I0001" change="1704067200">
+      <gender>M</gender>
+      <name alt="0" type="Birth Name">
+        <first>Tom</first>
+        <surname>Meowser</surname>
+      </name>
+      <eventref hlink="_e001" role="Primary"/>
+      <eventref hlink="_e003" role="Family"/>
+      <eventref hlink="_e006" role="Primary"/>
+      <parentin hlink="_f001"/>
+    </person>
+    <person handle="_p003" id="I0002" change="1704067200">
+      <gender>F</gender>
+      <name alt="0" type="Birth Name">
+        <first>Jane</first>
+        <surname>Meowser</surname>
+      </name>
+      <eventref hlink="_e003" role="Family"/>
+      <parentin hlink="_f001"/>
+    </person>
+    <person handle="_p004" id="I0003" change="1704067200">
+      <gender>F</gender>
+      <name alt="0" type="Birth Name">
+        <first>Luna</first>
+        <surname>Furball</surname>
+      </name>
+      <eventref hlink="_e002" role="Primary"/>
+      <eventref hlink="_e005" role="Family"/>
+      <parentin hlink="_f002"/>
+    </person>
+    <person handle="_p005" id="I0004" change="1704067200">
+      <gender>F</gender>
+      <name alt="0" type="Birth Name">
+        <first>Kitty</first>
+        <surname>Meowser</surname>
+      </name>
+      <eventref hlink="_e007" role="Primary"/>
+      <childof hlink="_f002"/>
+    </person>
+  </people>
+
+  <!-- ================================================================ -->
+  <!-- Families                                                          -->
+  <!-- ================================================================ -->
+  <families>
+    <family handle="_f001" id="F0000" change="1704067200">
+      <rel type="Married"/>
+      <father hlink="_p002"/>
+      <mother hlink="_p003"/>
+      <childref hlink="_p001" fatherrel="Birth" motherrel="Adopted"/>
+      <eventref hlink="_e003" role="Family"/>
+      <noteref hlink="_n002"/>
+    </family>
+    <family handle="_f002" id="F0001" change="1704067200">
+      <rel type="Unknown"/>
+      <father hlink="_p001"/>
+      <mother hlink="_p004"/>
+      <childref hlink="_p005" fatherrel="Birth" motherrel="Birth"/>
+      <eventref hlink="_e005" role="Family"/>
+    </family>
+  </families>
+
+  <!-- ================================================================ -->
+  <!-- Places                                                            -->
+  <!-- ================================================================ -->
+  <places>
+    <placeobj handle="_pl001" id="P0000" change="1704067200" type="Village">
+      <pname value="Whiskerton"/>
+    </placeobj>
+    <placeobj handle="_pl002" id="P0001" change="1704067200" type="Country">
+      <pname value="England"/>
+    </placeobj>
+  </places>
+
+  <!-- ================================================================ -->
+  <!-- Media Objects                                                     -->
+  <!-- ================================================================ -->
+  <objects>
+    <object handle="_m001" id="M0000" change="1704067200">
+      <file src="photos/harry_meowser.jpg" mime="image/jpeg"
+            description="Portrait of Harry Meowser"/>
+    </object>
+    <object handle="_m002" id="M0001" change="1704067200">
+      <file src="@ABS_MEDIA@" mime="image/png"
+            description="Photo of Luna Furball"/>
+    </object>
+  </objects>
+</database>
