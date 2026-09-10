@@ -26,10 +26,14 @@ fn event_extra(g: &Generator, event_index: usize, event: &Event) -> toml::Value 
     let mut props: Vec<(&str, String)> = Vec::new();
     props.push(("Event type", event.event_type.clone()));
 
-    if let Some(date) = &event.date
-        && !date.raw.is_empty()
-    {
-        props.push(("Date", date.raw.clone()));
+    if let Some(date) = &event.date {
+        if !date.raw.is_empty() {
+            props.push(("Date", date.raw.clone()));
+        } else if let Some(year) = date.year {
+            // syear-only dates have no raw string; surface the derived year
+            // so the Date property is not dropped entirely.
+            props.push(("Date", format!("{year}")));
+        }
     }
     if let Some(place_handle) = &event.place
         && let Some(name) = place_name_for_handle(g.db, g.idx, place_handle)
@@ -304,5 +308,91 @@ mod tests {
         assert!(!props.contains_key("Date"));
         assert!(!props.contains_key("Place"));
         assert!(!props.contains_key("Description"));
+    }
+
+    #[test]
+    fn event_page_renders_year_when_raw_date_empty() {
+        // An event whose date survived only via <syear> has an empty raw
+        // string; the derived year must still surface as the Date property.
+        let mut db = GrampsDatabase::new();
+        db.events.push(Event {
+            handle: "e1".into(),
+            gramps_id: "E0000".into(),
+            event_type: "Birth".into(),
+            date: Some(DateVal {
+                raw: "".into(),
+                year: Some(1867),
+            }),
+            place: None,
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/events/e0000.md");
+        assert_eq!(
+            front["extra"]["properties"]["Date"].as_str(),
+            Some("1867"),
+            "syear-only events must still render a Date property"
+        );
+    }
+
+    #[test]
+    fn event_index_sorts_syear_only_events_by_year() {
+        // Events with no raw date string (syear-derived years only) must sort
+        // chronologically by year, not by Gramps ID.
+        let mut db = GrampsDatabase::new();
+        db.events.push(Event {
+            handle: "e1".into(),
+            gramps_id: "E0001".into(),
+            event_type: "Death".into(),
+            date: Some(DateVal {
+                raw: "".into(),
+                year: Some(1900),
+            }),
+            place: None,
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.events.push(Event {
+            handle: "e2".into(),
+            gramps_id: "E0000".into(),
+            event_type: "Birth".into(),
+            date: Some(DateVal {
+                raw: "".into(),
+                year: Some(1800),
+            }),
+            place: None,
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let raw = std::fs::read_to_string(tmp.path().join("content/events/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        let lines: Vec<&str> = markdown.lines().collect();
+        assert!(
+            lines[0].contains("Birth"),
+            "Birth (1800) should sort before Death (1900), got: {}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("Death"),
+            "Death (1900) should sort after Birth (1800), got: {}",
+            lines[1]
+        );
     }
 }

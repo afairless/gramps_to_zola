@@ -4,6 +4,8 @@ use std::path::Path;
 use quick_xml::Reader;
 use quick_xml::events::Event as XmlEvent;
 
+use chrono::Datelike;
+
 use crate::error::Error;
 use crate::model::{
     ChildRef, DateVal, Event, EventRef, Family, Gender, GrampsDatabase, MediaObject, Name, Note,
@@ -118,6 +120,7 @@ struct ParseState {
     name_builder: Option<NameBuilder>,
     in_dateval: bool,
     date_raw: Option<String>,
+    syear_raw: Option<String>,
     in_pname: bool,
     place_name: Option<String>,
 
@@ -141,6 +144,7 @@ impl ParseState {
             name_builder: None,
             in_dateval: false,
             date_raw: None,
+            syear_raw: None,
             in_pname: false,
             place_name: None,
             text_target: None,
@@ -324,8 +328,7 @@ fn handle_start(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
 
         // Known structural/decorative elements with no data we extract.
         // Explicit no-ops so they are not logged as unknown.
-        "header" | "researcher" | "created" | "styling" | "dateyear" | "syear" | "datemonth"
-        | "dateday" => {}
+        "header" | "researcher" | "created" | "styling" | "dateyear" | "datemonth" | "dateday" => {}
 
         // Top-level container elements and the researcher's own <name>
         // (guarded `"name"` arm above already handled person names):
@@ -351,6 +354,7 @@ fn handle_start(tag_name: &str, e: &quick_xml::events::BytesStart, st: &mut Pars
         "rtype" => st.text_target = Some(TextTarget::RepoType),
         "description" => st.text_target = Some(TextTarget::Description),
         "notetype" => st.text_target = Some(TextTarget::NoteType),
+        "syear" => st.text_target = Some(TextTarget::SYear),
         "text" if st.current_note.is_some() => st.text_target = Some(TextTarget::NoteText),
         "address" => st.text_target = Some(TextTarget::Address),
         "url" => st.text_target = Some(TextTarget::Url),
@@ -582,6 +586,13 @@ fn handle_text(trimmed: String, st: &mut ParseState) {
                 ev.description = Some(trimmed);
             }
         }
+        Some(TextTarget::SYear) => {
+            // Only meaningful inside a <dateval>; a stray <syear> elsewhere is
+            // ignored (guarded by the existing in_dateval state).
+            if st.in_dateval {
+                st.syear_raw = Some(trimmed);
+            }
+        }
         Some(TextTarget::NoteType) => {
             // The `type` attribute (read in NoteBuilder::from_start) wins;
             // <notetype> text only fills when no attribute was present.
@@ -663,11 +674,14 @@ fn handle_end(tag_name: &str, db: &mut GrampsDatabase, st: &mut ParseState) {
         }
         "dateval" if st.in_dateval => {
             st.in_dateval = false;
+            let raw = st.date_raw.take().unwrap_or_default();
+            // The `val` attribute is the primary source; <syear> (inside
+            // <dateyear>) is the fallback for files that omit it.
+            let year =
+                parse_year(&raw).or_else(|| parse_year(st.syear_raw.as_deref().unwrap_or("")));
+            st.syear_raw = None;
             if let Some(ref mut eb) = st.current_event {
-                eb.date = Some(DateVal {
-                    raw: st.date_raw.take().unwrap_or_default(),
-                    year: None,
-                });
+                eb.date = Some(DateVal { raw, year });
             }
         }
         "pname" if st.in_pname => {
@@ -695,6 +709,40 @@ fn get_attr(e: &quick_xml::events::BytesStart, name: &[u8]) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
+// Date year derivation
+// ---------------------------------------------------------------------------
+
+/// Derive a year from a raw date string, or `None` when no year can be found.
+///
+/// Strategy:
+/// 1. Full ISO dates (`%Y-%m-%d`) are validated by chrono and yield their
+///    year directly. chrono 0.4 has no lax date parser, so partial dates
+///    (`"2000-03"`) and free-text dates (`"about 1800"`) fall through.
+/// 2. Otherwise scan for the first run of 4+ ASCII digits and parse it as an
+///    `i32` (covers partial and free-text dates).
+/// 3. Otherwise `None` (sorts last; the raw string is still displayed).
+fn parse_year(s: &str) -> Option<i32> {
+    if let Ok(date) = chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d") {
+        return Some(date.year());
+    }
+    let mut digits = String::new();
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            digits.push(c);
+        } else if digits.len() >= 4 {
+            break;
+        } else {
+            digits.clear();
+        }
+    }
+    if digits.len() >= 4 {
+        digits.parse::<i32>().ok()
+    } else {
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------
 // Text target enum
 // ---------------------------------------------------------------------------
 
@@ -717,6 +765,7 @@ enum TextTarget {
     RepoType,
     Description,
     NoteType,
+    SYear,
     NoteText,
     Address,
     Url,
@@ -1231,6 +1280,9 @@ mod tests {
         assert_eq!(ev.event_type, "Birth");
         assert!(ev.date.is_some());
         assert_eq!(ev.date.as_ref().unwrap().raw, "1867-03-15");
+        // The fixture encodes the year twice (val attr + <syear> child); both
+        // must yield the same derived year.
+        assert_eq!(ev.date.as_ref().unwrap().year, Some(1867));
         assert_eq!(ev.place.as_deref(), Some("_pl001"));
         assert_eq!(ev.description.as_deref(), Some("Birth of Harry Meowser"));
 
@@ -1589,5 +1641,124 @@ mod tests {
         // A missing type attribute / <notetype> is not an error: the field
         // stays empty and no warning is emitted.
         assert_eq!(db.notes[0].note_type, "");
+    }
+
+    // -----------------------------------------------------------------------
+    // Event year parsing (dateval val attr + <syear> fallback)
+    // -----------------------------------------------------------------------
+
+    #[test]
+    fn dateval_full_iso_parses_year() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="2000-03-03"/>
+    </event>
+  </events>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.events.len(), 1);
+        let date = db.events[0].date.as_ref().unwrap();
+        assert_eq!(date.raw, "2000-03-03");
+        assert_eq!(date.year, Some(2000));
+    }
+
+    #[test]
+    fn dateval_partial_date_parses_year() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="2000-03"/>
+    </event>
+  </events>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.events.len(), 1);
+        // chrono rejects "2000-03" (no lax parser in 0.4), so the digit scan
+        // must pick up the leading year.
+        assert_eq!(db.events[0].date.as_ref().unwrap().year, Some(2000));
+    }
+
+    #[test]
+    fn dateval_free_text_parses_leading_year() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="about 1800"/>
+    </event>
+  </events>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.events.len(), 1);
+        assert_eq!(db.events[0].date.as_ref().unwrap().year, Some(1800));
+    }
+
+    #[test]
+    fn dateval_syear_fallback() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="">
+        <dateyear>
+          <syear>1867</syear>
+        </dateyear>
+      </dateval>
+    </event>
+  </events>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.events.len(), 1);
+        let date = db.events[0].date.as_ref().unwrap();
+        // No usable val attribute: the year must survive via <syear>.
+        assert_eq!(date.raw, "");
+        assert_eq!(date.year, Some(1867));
+    }
+
+    #[test]
+    fn dateval_no_year_is_none() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+<database xmlns="http://gramps-project.org/xml/1.7.1/">
+  <events>
+    <event handle="_e001" id="E0000" change="1704067200">
+      <type>Birth</type>
+      <dateval val="unknown"/>
+    </event>
+    <event handle="_e002" id="E0001" change="1704067200">
+      <type>Death</type>
+      <dateval/>
+    </event>
+  </events>
+</database>"#;
+
+        let db = parse_xml_str(xml);
+        assert_eq!(db.events.len(), 2);
+        // Free text with no digits, and a missing val attribute entirely,
+        // both yield no year (sorts last; raw string still displayed).
+        assert_eq!(db.events[0].date.as_ref().unwrap().year, None);
+        assert_eq!(db.events[1].date.as_ref().unwrap().year, None);
+    }
+
+    proptest::proptest! {
+        /// The digit-scan invariant: any 4-digit year survives both bare and
+        /// full-ISO encodings, and non-numeric strings yield None.
+        #[test]
+        fn parse_year_invariant(year in 1000i32..=2999) {
+            assert_eq!(parse_year(&format!("{year}")), Some(year));
+            assert_eq!(parse_year(&format!("{year}-06-15")), Some(year));
+            assert_eq!(parse_year(""), None);
+            assert_eq!(parse_year("unknown"), None);
+        }
     }
 }
