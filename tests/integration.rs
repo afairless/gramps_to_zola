@@ -198,6 +198,27 @@ fn full_pipeline_generates_events_index_with_participant_labels() {
 }
 
 #[test]
+fn full_pipeline_generates_notes_index_with_previews() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let notes_path = tmp.path().join("content/notes/_index.md");
+    assert!(notes_path.is_file(), "notes index missing");
+    let raw = fs::read_to_string(&notes_path).unwrap();
+    let markdown = raw.split_once("\n+++\n").unwrap().1;
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines.len(), 2, "one line per fixture note");
+    assert_eq!(
+        lines[0],
+        "- [This is a biographical note about Harry Meowser. (N0000)](/notes/n0000/)"
+    );
+    assert_eq!(
+        lines[1],
+        "- [Family history note for the Meowser family. (N0001)](/notes/n0001/)"
+    );
+}
+
+#[test]
 fn full_pipeline_generates_timeline_page() {
     let tmp = tempfile::tempdir().unwrap();
     run_pipeline(tmp.path(), &[]);
@@ -255,7 +276,10 @@ fn full_pipeline_generates_note_page_with_body() {
     let note_path = tmp.path().join("content/notes/n0000.md");
     let raw = fs::read_to_string(&note_path).unwrap();
     let front = frontmatter(&note_path);
-    assert_eq!(front["title"].as_str(), Some("N0000"));
+    assert_eq!(
+        front["title"].as_str(),
+        Some("General: This is a biographical note about Harry Meowser.")
+    );
     assert_eq!(front["template"].as_str(), Some("note.html"));
     assert_eq!(
         front["extra"]["properties"]["Note type"].as_str(),
@@ -798,7 +822,7 @@ fn realistic_fixture_surfaces_full_dataset() {
         Some("Country")
     );
 
-    // --- Notes: attribute-form and text-form types ---
+    // --- Notes: attribute-form and text-form types, preview index lines ---
     let n0000 = frontmatter(&site.join("content/notes/n0000.md"));
     assert_eq!(
         n0000["extra"]["properties"]["Note type"].as_str(),
@@ -808,6 +832,11 @@ fn realistic_fixture_surfaces_full_dataset() {
     assert_eq!(
         n0001["extra"]["properties"]["Note type"].as_str(),
         Some("General")
+    );
+    let notes_index = fs::read_to_string(site.join("content/notes/_index.md")).unwrap();
+    assert!(notes_index.contains("- [Biography of Harry Meowser. (N0000)](/notes/n0000/)"));
+    assert!(
+        notes_index.contains("- [Household notes for the Meowser family. (N0001)](/notes/n0001/)")
     );
 
     // --- Events: chronological index (year from full ISO, partial and
