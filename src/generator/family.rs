@@ -1,6 +1,8 @@
 //! Family page generation: section index + item pages.
 
 use crate::error::Error;
+use crate::generator::label::{family_description, link_label};
+use crate::generator::name::display_name;
 use crate::generator::{Generator, links_table, properties_table};
 use crate::index::ResolvedIndex;
 use crate::model::{ChildRef, Family, GrampsDatabase, ObjectRef};
@@ -16,19 +18,33 @@ fn gramps_id_for_handle(db: &GrampsDatabase, idx: &ResolvedIndex, handle: &str) 
     Some(db.gramps_id(obj_ref).to_string())
 }
 
-/// Resolve a handle to a display name for a person (falling back to gramps ID).
+/// Resolve a handle to a display name for a person (shared
+/// `name::display_name` — preferred name, falling back to the own Gramps
+/// ID), or `""` when the handle dangles.
 fn person_display_for_handle(db: &GrampsDatabase, idx: &ResolvedIndex, handle: &str) -> String {
     let obj_ref = match idx.by_handle(handle) {
         Some(r) => r,
         None => return String::new(),
     };
-    let person = &db.people[obj_ref.index];
-    person
-        .names
-        .first()
-        .map(|n| n.display_name.as_str())
-        .unwrap_or(&person.gramps_id)
-        .to_string()
+    display_name(&db.people[obj_ref.index]).to_string()
+}
+
+/// `"<Name> (<ID>)"` for a resolved person handle, dropping the `(<ID>)`
+/// suffix when the display name equals the person's own Gramps ID (an
+/// unnamed person renders the bare ID, never `I0002 (I0002)`); `""` when
+/// the handle dangles (callers omit the property row).
+fn person_label_for_handle(db: &GrampsDatabase, idx: &ResolvedIndex, handle: &str) -> String {
+    let obj_ref = match idx.by_handle(handle) {
+        Some(r) => r,
+        None => return String::new(),
+    };
+    let id = db.gramps_id(obj_ref).to_string();
+    let display = display_name(&db.people[obj_ref.index]).to_string();
+    if display == id {
+        id
+    } else {
+        format!("{display} ({id})")
+    }
 }
 
 /// Combine a child's `father_rel` / `mother_rel` into one display string.
@@ -74,15 +90,15 @@ fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Va
     props.push(("Rel type", family.rel_type.clone()));
 
     if let Some(father_handle) = &family.father {
-        let id = gramps_id_for_handle(g.db, g.idx, father_handle).unwrap_or_default();
-        if !id.is_empty() {
-            props.push(("Father", id));
+        let label = person_label_for_handle(g.db, g.idx, father_handle);
+        if !label.is_empty() {
+            props.push(("Father", label));
         }
     }
     if let Some(mother_handle) = &family.mother {
-        let id = gramps_id_for_handle(g.db, g.idx, mother_handle).unwrap_or_default();
-        if !id.is_empty() {
-            props.push(("Mother", id));
+        let label = person_label_for_handle(g.db, g.idx, mother_handle);
+        if !label.is_empty() {
+            props.push(("Mother", label));
         }
     }
     let prop_pairs: Vec<(&str, &str)> = props
@@ -115,33 +131,6 @@ fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Va
     toml::Value::Table(extra)
 }
 
-/// Build a display name for the index line: use first name + " " + surname
-/// from the first parent or child that has a name.
-///
-/// If no named person is connected, fall back to the gramps_id.
-fn family_display_name(g: &Generator, family: &Family) -> String {
-    // Try father first, then mother, then first child.
-    if let Some(father_handle) = &family.father {
-        let name = person_display_for_handle(g.db, g.idx, father_handle);
-        if !name.is_empty() {
-            return name;
-        }
-    }
-    if let Some(mother_handle) = &family.mother {
-        let name = person_display_for_handle(g.db, g.idx, mother_handle);
-        if !name.is_empty() {
-            return name;
-        }
-    }
-    if let Some(child) = family.child_refs.first() {
-        let name = person_display_for_handle(g.db, g.idx, &child.handle);
-        if !name.is_empty() {
-            return name;
-        }
-    }
-    family.gramps_id.clone()
-}
-
 /// Generate `content/families/_index.md` (sorted link list) and one page
 /// per family.
 pub fn generate(g: &Generator) -> Result<(), Error> {
@@ -151,17 +140,21 @@ pub fn generate(g: &Generator) -> Result<(), Error> {
     let mut index_body = String::new();
     for (index, family) in &sorted {
         let slug = g.slug(&family.gramps_id);
-        let display = family_display_name(g, family);
-        let title = family.gramps_id.clone();
-        let index_label = if display != family.gramps_id {
-            format!("{} ({})", display, family.gramps_id)
-        } else {
-            family.gramps_id.clone()
-        };
+        let index_label = link_label(g.db, g.idx, ObjectRef::family(*index));
         index_body.push_str(&format!(
             "- [{label}](/families/{slug}/)\n",
             label = index_label
         ));
+        // Title: the family description (both parents, else one parent,
+        // else first child), falling back to the bare Gramps ID when no
+        // member is named — Step 6's template guard drops the redundant
+        // chip in that case.
+        let description = family_description(g.db, g.idx, family);
+        let title = if description.is_empty() {
+            family.gramps_id.clone()
+        } else {
+            description
+        };
         let extra = family_extra(g, *index, family);
         let path = g
             .output_dir
@@ -307,16 +300,12 @@ mod tests {
         let markdown = raw.split_once("\n+++\n").unwrap().1;
         let lines: Vec<&str> = markdown.lines().collect();
 
-        // F0000 sorts before F0001 by gramps_id
-        assert!(
-            lines[0].contains("F0000"),
-            "first family should be F0000, got: {}",
-            lines[0]
-        );
-        assert!(
-            lines[1].contains("F0001"),
-            "second family should be F0001, got: {}",
-            lines[1]
+        // F0000 (unnamed mother only) renders the bare ID — never
+        // `- [(F0000)]` — and sorts before F0001 by gramps_id.
+        assert_eq!(lines[0], "- [F0000](/families/f0000/)");
+        assert_eq!(
+            lines[1],
+            "- [Harry Meowser & Jane Meowser (F0001)](/families/f0001/)"
         );
     }
 
@@ -330,20 +319,25 @@ mod tests {
         generate(&g).unwrap();
 
         let front = frontmatter_of(&g, "content/families/f0001.md");
-        assert_eq!(front["title"].as_str(), Some("F0001"));
+        assert_eq!(
+            front["title"].as_str(),
+            Some("Harry Meowser & Jane Meowser")
+        );
         assert_eq!(front["template"].as_str(), Some("family.html"));
         assert_eq!(front["extra"]["gramps_id"].as_str(), Some("F0001"));
         assert_eq!(
             front["extra"]["properties"]["Rel type"].as_str(),
             Some("Married")
         );
+        // Father/Mother properties carry the shared display name plus the
+        // Gramps ID (`<Name> (<ID>)`).
         assert_eq!(
             front["extra"]["properties"]["Father"].as_str(),
-            Some("I0002")
+            Some("Harry Meowser (I0002)")
         );
         assert_eq!(
             front["extra"]["properties"]["Mother"].as_str(),
-            Some("I0003")
+            Some("Jane Meowser (I0003)")
         );
         // Children are surfaced as `extra.children` rows, not a bare-ID
         // `Children` property. Molly has no father/mother relation labels,
@@ -376,6 +370,29 @@ mod tests {
         let referenced_by = front["extra"]["referenced_by"].as_table().unwrap();
         let people = referenced_by["people"].as_array().unwrap();
         assert_eq!(people.len(), 2);
+    }
+
+    #[test]
+    fn family_with_unnamed_members_falls_back_to_bare_id() {
+        // F0000's only connection is an unnamed mother (display == own ID):
+        // the title and index line fall back to the bare ID, and the Mother
+        // property drops the `(<ID>)` suffix — never `I0004 (I0004)`.
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/families/f0000.md");
+        assert_eq!(front["title"].as_str(), Some("F0000"));
+        let props = front["extra"]["properties"].as_table().unwrap();
+        assert_eq!(props["Mother"].as_str(), Some("I0004"));
+        assert!(
+            !props.contains_key("Father"),
+            "father is absent; the property row must be omitted"
+        );
+        assert!(!props.contains_key("Children"));
     }
 
     /// A single-family database whose only child carries the given

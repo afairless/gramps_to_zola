@@ -219,6 +219,40 @@ fn full_pipeline_generates_notes_index_with_previews() {
 }
 
 #[test]
+fn full_pipeline_generates_families_index_with_spouse_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let families_path = tmp.path().join("content/families/_index.md");
+    assert!(families_path.is_file(), "families index missing");
+    let raw = fs::read_to_string(&families_path).unwrap();
+    let markdown = raw.split_once("\n+++\n").unwrap().1;
+    assert_eq!(
+        markdown,
+        "- [Tom Meowser & Jane Meowser (F0000)](/families/f0000/)\n"
+    );
+}
+
+#[test]
+fn full_pipeline_generates_family_page_with_named_properties() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let family_path = tmp.path().join("content/families/f0000.md");
+    assert!(family_path.is_file(), "family page missing");
+    let front = frontmatter(&family_path);
+    assert_eq!(front["title"].as_str(), Some("Tom Meowser & Jane Meowser"));
+    assert_eq!(
+        front["extra"]["properties"]["Father"].as_str(),
+        Some("Tom Meowser (I0002)")
+    );
+    assert_eq!(
+        front["extra"]["properties"]["Mother"].as_str(),
+        Some("Jane Meowser (I0001)")
+    );
+}
+
+#[test]
 fn full_pipeline_generates_timeline_page() {
     let tmp = tempfile::tempdir().unwrap();
     run_pipeline(tmp.path(), &[]);
@@ -787,8 +821,13 @@ fn realistic_fixture_surfaces_full_dataset() {
         Some("Tom Meowser & Jane Meowser (F0000)")
     );
 
-    // --- Family pages: child relationship text ---
+    // --- Family pages: titles name both parents; properties carry names;
+    // child relationship text ---
     let f0000 = frontmatter(&site.join("content/families/f0000.md"));
+    assert_eq!(f0000["title"].as_str(), Some("Tom Meowser & Jane Meowser"));
+    let props = &f0000["extra"]["properties"];
+    assert_eq!(props["Father"].as_str(), Some("Tom Meowser (I0001)"));
+    assert_eq!(props["Mother"].as_str(), Some("Jane Meowser (I0002)"));
     let children = f0000["extra"]["children"].as_array().unwrap();
     assert_eq!(children.len(), 1);
     assert_eq!(
@@ -797,11 +836,20 @@ fn realistic_fixture_surfaces_full_dataset() {
         "differing father/mother relations must join both"
     );
     let f0001 = frontmatter(&site.join("content/families/f0001.md"));
+    assert_eq!(
+        f0001["title"].as_str(),
+        Some("Harry Meowser & Luna Furball")
+    );
     let children = f0001["extra"]["children"].as_array().unwrap();
     assert_eq!(
         children[0]["rel"].as_str(),
         Some("Birth"),
         "equal father/mother relations render once"
+    );
+    let families_index = fs::read_to_string(site.join("content/families/_index.md")).unwrap();
+    assert!(families_index.contains("- [Tom Meowser & Jane Meowser (F0000)](/families/f0000/)\n"));
+    assert!(
+        families_index.contains("- [Harry Meowser & Luna Furball (F0001)](/families/f0001/)\n")
     );
 
     // --- Places: attribute-form pname and placeobj type ---
