@@ -1,6 +1,7 @@
 //! Media object page generation: section index + item pages.
 
 use crate::error::Error;
+use crate::generator::label::{link_label, media_description};
 use crate::generator::{Generator, links_table, properties_table};
 use crate::model::{MediaObject, ObjectRef};
 use crate::zola_init::{is_image_mime, media_copy_target};
@@ -8,14 +9,6 @@ use crate::zola_init::{is_image_mime, media_copy_target};
 /// Sort key for the media index: gramps ID (case-insensitive).
 fn sort_key(media: &MediaObject) -> String {
     media.gramps_id.to_lowercase()
-}
-
-/// Display title: the description when present, else the gramps ID.
-fn display_title(media: &MediaObject) -> &str {
-    match &media.description {
-        Some(desc) if !desc.is_empty() => desc,
-        _ => &media.gramps_id,
-    }
 }
 
 /// Build the `[extra]` TOML table for one media page.
@@ -78,23 +71,27 @@ pub fn generate(g: &Generator) -> Result<(), Error> {
     let mut index_body = String::new();
     for (index, media) in &sorted {
         let slug = g.slug(&media.gramps_id);
-        let title = display_title(media);
-        let index_label = if title != media.gramps_id {
-            format!("{title} ({})", media.gramps_id)
-        } else {
-            media.gramps_id.clone()
-        };
+        let index_label = link_label(g.db, g.idx, ObjectRef::media(*index));
         index_body.push_str(&format!(
             "- [{label}](/media/{slug}/)\n",
             label = index_label
         ));
+        // Title: description → file name (last path segment) → bare ID. The
+        // Step 6 template guard drops the chip when the title is the ID; an
+        // object with neither description nor path renders `M0000`.
+        let description = media_description(media);
+        let title = if description.is_empty() {
+            media.gramps_id.clone()
+        } else {
+            description
+        };
         let extra = media_extra(g, *index, media);
         let path = g
             .output_dir
             .join("content")
             .join("media")
             .join(format!("{slug}.md"));
-        g.write_page(&path, title, "media.html", Some(extra), "")?;
+        g.write_page(&path, &title, "media.html", Some(extra), "")?;
     }
 
     let index_path = g.output_dir.join("content").join("media").join("_index.md");
@@ -158,8 +155,9 @@ mod tests {
         let lines: Vec<&str> = markdown.lines().collect();
 
         // M0000 sorts before M0001 by gramps_id; M0000 has no description so
-        // the bare ID is used as its label.
-        assert_eq!(lines[0], "- [M0000](/media/m0000/)");
+        // the index label falls back to the file name (last path segment):
+        // `scan.pdf (M0000)`, never the bare ID.
+        assert_eq!(lines[0], "- [scan.pdf (M0000)](/media/m0000/)");
         assert_eq!(lines[1], "- [Portrait of Harry (M0001)](/media/m0001/)");
     }
 
@@ -192,7 +190,7 @@ mod tests {
     }
 
     #[test]
-    fn media_without_mime_or_description_omits_properties_and_uses_id_title() {
+    fn media_without_mime_or_description_uses_file_name_title() {
         let db = sample_db();
         let (idx, _) = crate::index::build_index(&db);
         let tmp = tempfile::tempdir().unwrap();
@@ -201,10 +199,38 @@ mod tests {
         generate(&g).unwrap();
 
         let front = frontmatter_of(&g, "content/media/m0000.md");
-        assert_eq!(front["title"].as_str(), Some("M0000"));
+        assert_eq!(front["title"].as_str(), Some("scan.pdf"));
         assert_eq!(front["template"].as_str(), Some("media.html"));
         let props = front["extra"]["properties"].as_table().unwrap();
         assert!(props.is_empty(), "minimal media object has no properties");
+    }
+
+    #[test]
+    fn media_with_neither_description_nor_path_uses_bare_id() {
+        let mut db = GrampsDatabase::new();
+        db.media_objects.push(MediaObject {
+            handle: "m1".into(),
+            gramps_id: "M0000".into(),
+            path: "".into(),
+            mime: None,
+            description: None,
+            note_refs: vec![],
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let front = frontmatter_of(&g, "content/media/m0000.md");
+        assert_eq!(front["title"].as_str(), Some("M0000"));
+
+        let raw = std::fs::read_to_string(tmp.path().join("content/media/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        // Empty description + empty path: the index line dedupes to the
+        // bare ID — never `M0000 (M0000)`.
+        assert_eq!(markdown, "- [M0000](/media/m0000/)\n");
     }
 
     #[test]
