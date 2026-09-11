@@ -15,8 +15,9 @@
 
 use crate::error::Error;
 use crate::generator::Generator;
+use crate::generator::label::event_participants;
 use crate::generator::name::display_name;
-use crate::model::{Event, ObjectRef, ObjectType, Person};
+use crate::model::Event;
 
 /// Sort key: date.year (None sorts last), then gramps_id — identical to
 /// the events section index ordering.
@@ -48,42 +49,14 @@ fn place_name(g: &Generator, event: &Event) -> String {
         .unwrap_or_default()
 }
 
-/// The role this person plays in the event: taken from the person's
-/// matching `event_ref`, defaulting to Gramps's "Primary" when absent —
-/// the same default the person-page life-event rows use.
-fn role_for(g: &Generator, person: &Person, event_index: usize) -> String {
-    for event_ref in &person.event_refs {
-        if g.idx.by_handle(&event_ref.handle) == Some(ObjectRef::event(event_index)) {
-            return event_ref.role.as_deref().unwrap_or("Primary").to_string();
-        }
-    }
-    "Primary".to_string()
-}
-
-/// Participating people for an event as `Name (Role)` strings, in the
-/// deterministic reverse-link order: only `ObjectType::Person` references
-/// count (families and other objects are not participants), each person
-/// appears once (deduped by gramps ID), and labels come from the shared
-/// `preferred_name` helper rather than the raw gramps-ID link labels.
+/// Participating people for an event as `Name (Role)` strings, reusing
+/// the shared `event_participants` helper from `label.rs`.
 fn people_with_roles(g: &Generator, event_index: usize) -> Vec<String> {
-    let mut seen: Vec<String> = Vec::new();
-    let mut people: Vec<String> = Vec::new();
-    for (obj_ref, _) in g.idx.reverse_links(ObjectRef::event(event_index)) {
-        if obj_ref.object_type != ObjectType::Person {
-            continue;
-        }
-        let person = &g.db.people[obj_ref.index];
-        if seen.contains(&person.gramps_id) {
-            continue;
-        }
-        seen.push(person.gramps_id.clone());
-        people.push(format!(
-            "{} ({})",
-            display_name(person),
-            role_for(g, person, event_index)
-        ));
-    }
-    people
+    let participants = event_participants(g.db, g.idx, event_index);
+    participants
+        .iter()
+        .map(|(person_idx, role)| format!("{} ({role})", display_name(&g.db.people[*person_idx])))
+        .collect()
 }
 
 /// Generate `content/timeline/_index.md`: one bullet per event in

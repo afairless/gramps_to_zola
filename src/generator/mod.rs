@@ -16,6 +16,7 @@ use crate::model::{GrampsDatabase, ObjectRef, ObjectType, ParseMetadata};
 pub mod event;
 pub mod family;
 pub mod home;
+pub mod label;
 pub mod media;
 pub mod name;
 pub mod note;
