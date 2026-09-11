@@ -170,11 +170,11 @@ birth = "1867-03-15"
 death = "1934-01-02"
 
 [extra.links]
-families = [{ id = "F0000", label = "F0000", url = "/families/f0000/" }]
-events = [{ id = "E0000", label = "E0000", url = "/events/e0000/" }]
+families = [{ id = "F0000", label = "Tom Meowser & Jane Meowser (F0000)", url = "/families/f0000/" }]
+events = [{ id = "E0000", label = "Birth of Harry Meowser (E0000)", url = "/events/e0000/" }]
 
 [extra.referenced_by]
-families = [{ id = "F0000", label = "F0000", url = "/families/f0000/" }]
+families = [{ id = "F0000", label = "Tom Meowser & Jane Meowser (F0000)", url = "/families/f0000/" }]
 +++
 ```
 
@@ -183,6 +183,20 @@ families = [{ id = "F0000", label = "F0000", url = "/families/f0000/" }]
   two-pass reverse-link index, so every reference is bidirectional: if
   Harry is linked from a family page, that family appears under
   `referenced_by` on Harry's page).
+- **Every cross-reference label is elaborated**: each link and
+  referenced-by entry shows a human-language description plus the Gramps
+  ID — `Birth of Harry Meowser (E0000)`, `Tom Meowser & Jane Meowser
+  (F0000)`, a note preview, a media file name, … — so a viewer can tell
+  what is being referred to without clicking through. When the
+  description is empty **or equals the Gramps ID** the suffix drops, so
+  an unnamed person renders `I0005`, never `I0005 (I0005)`.
+- **Item pages carry descriptive titles.** Events name their participants
+  (h1: `Birth of Harry Meowser`), notes join the type to a preview
+  (`General: This is a biographical note about Harry Meowser.`), and
+  families join both parents (`Tom Meowser & Jane Meowser`). A template
+  guard renders the `(ID)` chip only when the title differs from the ID,
+  so a bare-ID fallback title (an unnamed person, an empty note) never
+  duplicates itself.
 - Note bodies are rendered as the page's Markdown content
   (`{{ page.content | safe }}`); all other pages have an empty body.
 - Person pages add `[extra.portrait]` (first referenced image) and
