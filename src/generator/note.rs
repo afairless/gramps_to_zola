@@ -31,11 +31,11 @@ fn note_extra(g: &Generator, note_index: usize, note: &Note) -> toml::Value {
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     toml::Value::Table(extra)
 }

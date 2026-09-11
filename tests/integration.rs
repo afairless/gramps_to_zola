@@ -97,28 +97,78 @@ fn full_pipeline_generates_expected_person_page() {
     assert_eq!(props["Names"].as_str(), Some("Name: Harry Meowser"));
 
     // Outgoing links: the family Harry is a child of, his birth/death
-    // events, and his note.
+    // events, and his note — all labels elaborated with descriptions.
     let links = &front["extra"]["links"];
     let families = links["families"].as_array().unwrap();
     assert_eq!(families.len(), 1);
-    assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+    assert_eq!(
+        families[0]["label"].as_str(),
+        Some("Tom Meowser & Jane Meowser (F0000)")
+    );
     assert_eq!(families[0]["url"].as_str(), Some("/families/f0000/"));
 
     let events = links["events"].as_array().unwrap();
     assert_eq!(events.len(), 2, "birth + death events expected");
+    assert_eq!(
+        events[0]["label"].as_str(),
+        Some("Birth of Harry Meowser (E0000)")
+    );
     assert_eq!(events[0]["url"].as_str(), Some("/events/e0000/"));
+    assert_eq!(
+        events[1]["label"].as_str(),
+        Some("Death of Harry Meowser (E0001)")
+    );
     assert_eq!(events[1]["url"].as_str(), Some("/events/e0001/"));
 
     let notes = links["notes"].as_array().unwrap();
     assert_eq!(notes.len(), 1);
+    assert_eq!(
+        notes[0]["label"].as_str(),
+        Some("This is a biographical note about Harry Meowser. (N0000)")
+    );
     assert_eq!(notes[0]["url"].as_str(), Some("/notes/n0000/"));
 
     // Incoming links: the family references Harry as a child.
     let referenced_by = &front["extra"]["referenced_by"];
     let families = referenced_by["families"].as_array().unwrap();
     assert_eq!(families.len(), 1);
-    assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+    assert_eq!(
+        families[0]["label"].as_str(),
+        Some("Tom Meowser & Jane Meowser (F0000)")
+    );
     assert_eq!(families[0]["url"].as_str(), Some("/families/f0000/"));
+}
+
+#[test]
+fn full_pipeline_generates_expected_event_page() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let event_path = tmp.path().join("content/events/e0000.md");
+    assert!(event_path.is_file(), "event page missing");
+    let front = frontmatter(&event_path);
+    assert_eq!(front["title"].as_str(), Some("Birth"));
+    assert_eq!(front["template"].as_str(), Some("event.html"));
+    assert_eq!(front["extra"]["gramps_id"].as_str(), Some("E0000"));
+
+    // Outgoing links: place + note, labeled with descriptions.
+    let links = &front["extra"]["links"];
+    let places = links["places"].as_array().unwrap();
+    assert_eq!(places.len(), 1);
+    assert_eq!(places[0]["label"].as_str(), Some("Whiskerton (P0000)"));
+    assert_eq!(places[0]["url"].as_str(), Some("/places/p0000/"));
+    let notes = links["notes"].as_array().unwrap();
+    assert_eq!(
+        notes[0]["label"].as_str(),
+        Some("This is a biographical note about Harry Meowser. (N0000)")
+    );
+
+    // Incoming: the Primary participant.
+    let referenced_by = &front["extra"]["referenced_by"];
+    let people = referenced_by["people"].as_array().unwrap();
+    assert_eq!(people.len(), 1);
+    assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
+    assert_eq!(people[0]["url"].as_str(), Some("/people/i0000/"));
 }
 
 #[test]
@@ -189,6 +239,28 @@ fn full_pipeline_generates_note_page_with_body() {
     // The note text is the Markdown body.
     let body = raw.split_once("\n+++\n").unwrap().1;
     assert_eq!(body, "This is a biographical note about Harry Meowser.");
+
+    // Incoming links: everyone referencing the note carries a description.
+    let referenced_by = &front["extra"]["referenced_by"];
+    let people = referenced_by["people"].as_array().unwrap();
+    assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
+    let events = referenced_by["events"].as_array().unwrap();
+    assert_eq!(
+        events[0]["label"].as_str(),
+        Some("Birth of Harry Meowser (E0000)")
+    );
+    let places = referenced_by["places"].as_array().unwrap();
+    assert_eq!(places[0]["label"].as_str(), Some("Whiskerton (P0000)"));
+    let sources = referenced_by["sources"].as_array().unwrap();
+    assert_eq!(
+        sources[0]["label"].as_str(),
+        Some("Meowser Family Bible (S0000)")
+    );
+    let repositories = referenced_by["repositories"].as_array().unwrap();
+    assert_eq!(
+        repositories[0]["label"].as_str(),
+        Some("Whiskerton Historical Archive (R0000)")
+    );
 }
 
 /// ---------------------------------------------------------------------------
@@ -620,6 +692,50 @@ fn realistic_fixture_surfaces_full_dataset() {
     // The people index renders the fallback display name, never blank.
     let people_index = fs::read_to_string(site.join("content/people/_index.md")).unwrap();
     assert!(people_index.contains("- [Harry Meowser (I0000)](/people/i0000/)"));
+
+    // Links / referenced-by labels are elaborated site-wide (Step 2):
+    // families join both parents, events name their participants.
+    let links = &person["extra"]["links"];
+    let families = links["families"].as_array().unwrap();
+    assert_eq!(
+        families[0]["label"].as_str(),
+        Some("Tom Meowser & Jane Meowser (F0000)")
+    );
+    assert_eq!(
+        families[1]["label"].as_str(),
+        Some("Harry Meowser & Luna Furball (F0001)")
+    );
+    let events = links["events"].as_array().unwrap();
+    assert_eq!(
+        events[0]["label"].as_str(),
+        Some("Birth of Harry Meowser (E0003)")
+    );
+    assert_eq!(
+        events[1]["label"].as_str(),
+        Some("Marriage of Harry Meowser & Luna Furball (E0004)")
+    );
+
+    // Event page: place link and participant are named.
+    let e0003 = frontmatter(&site.join("content/events/e0003.md"));
+    let links = &e0003["extra"]["links"];
+    let places = links["places"].as_array().unwrap();
+    assert_eq!(places[0]["label"].as_str(), Some("Whiskerton (P0000)"));
+    let referenced_by = &e0003["extra"]["referenced_by"];
+    let people = referenced_by["people"].as_array().unwrap();
+    assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
+
+    // Note pages: incoming labels carry descriptions.
+    let n0000 = frontmatter(&site.join("content/notes/n0000.md"));
+    let referenced_by = &n0000["extra"]["referenced_by"];
+    let people = referenced_by["people"].as_array().unwrap();
+    assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
+    let n0001 = frontmatter(&site.join("content/notes/n0001.md"));
+    let referenced_by = &n0001["extra"]["referenced_by"];
+    let families = referenced_by["families"].as_array().unwrap();
+    assert_eq!(
+        families[0]["label"].as_str(),
+        Some("Tom Meowser & Jane Meowser (F0000)")
+    );
 
     // --- Family pages: child relationship text ---
     let f0000 = frontmatter(&site.join("content/families/f0000.md"));

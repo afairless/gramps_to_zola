@@ -289,11 +289,11 @@ fn person_extra(g: &Generator, person_index: usize, person: &Person) -> toml::Va
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     let events: Vec<toml::Value> = person
         .event_refs
@@ -341,10 +341,8 @@ pub fn generate(g: &Generator) -> Result<(), Error> {
     for (index, person) in &sorted {
         let slug = g.slug(&person.gramps_id);
         let display = display_name(person);
-        index_body.push_str(&format!(
-            "- [{display} ({})](/people/{slug}/)\n",
-            person.gramps_id
-        ));
+        let label = crate::generator::label::link_label(g.db, g.idx, ObjectRef::person(*index));
+        index_body.push_str(&format!("- [{label}](/people/{slug}/)\n",));
         let title = display.to_string();
         let extra = person_extra(g, *index, person);
         let path = g
@@ -837,7 +835,10 @@ mod tests {
         // Outgoing links: birth event and the family the person is a child of.
         let links = front["extra"]["links"].as_table().unwrap();
         let families = links["families"].as_array().unwrap();
-        assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+        assert_eq!(
+            families[0]["label"].as_str(),
+            Some("George Meowser & Greta Meowser (F0000)")
+        );
         assert_eq!(families[0]["url"].as_str(), Some("/families/f0000/"));
         let events = links["events"].as_array().unwrap();
         assert_eq!(events[0]["url"].as_str(), Some("/events/e0000/"));
@@ -845,7 +846,10 @@ mod tests {
         // Incoming links: the family references this person as a child.
         let referenced_by = front["extra"]["referenced_by"].as_table().unwrap();
         let families = referenced_by["families"].as_array().unwrap();
-        assert_eq!(families[0]["label"].as_str(), Some("F0000"));
+        assert_eq!(
+            families[0]["label"].as_str(),
+            Some("George Meowser & Greta Meowser (F0000)")
+        );
     }
 
     #[test]

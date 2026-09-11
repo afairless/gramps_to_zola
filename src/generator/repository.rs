@@ -44,11 +44,11 @@ fn repo_extra(g: &Generator, repo_index: usize, repo: &Repository) -> toml::Valu
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     toml::Value::Table(extra)
 }
@@ -195,7 +195,10 @@ mod tests {
         // Outgoing links: note.
         let links = front["extra"]["links"].as_table().unwrap();
         let notes = links["notes"].as_array().unwrap();
-        assert_eq!(notes[0]["label"].as_str(), Some("N0000"));
+        assert_eq!(
+            notes[0]["label"].as_str(),
+            Some("A repository note. (N0000)")
+        );
     }
 
     #[test]

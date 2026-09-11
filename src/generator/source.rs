@@ -44,11 +44,11 @@ fn source_extra(g: &Generator, source_index: usize, source: &Source) -> toml::Va
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     toml::Value::Table(extra)
 }
@@ -198,13 +198,16 @@ mod tests {
         // Outgoing links: repository and note.
         let links = front["extra"]["links"].as_table().unwrap();
         let repositories = links["repositories"].as_array().unwrap();
-        assert_eq!(repositories[0]["label"].as_str(), Some("R0000"));
+        assert_eq!(
+            repositories[0]["label"].as_str(),
+            Some("Whiskerton Archive (R0000)")
+        );
         assert_eq!(
             repositories[0]["url"].as_str(),
             Some("/repositories/r0000/")
         );
         let notes = links["notes"].as_array().unwrap();
-        assert_eq!(notes[0]["label"].as_str(), Some("N0000"));
+        assert_eq!(notes[0]["label"].as_str(), Some("A source note. (N0000)"));
     }
 
     #[test]

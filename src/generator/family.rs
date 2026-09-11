@@ -98,11 +98,11 @@ fn family_extra(g: &Generator, family_index: usize, family: &Family) -> toml::Va
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     let children: Vec<toml::Value> = family
         .child_refs
@@ -368,9 +368,9 @@ mod tests {
             .iter()
             .map(|v| v["label"].as_str().unwrap())
             .collect();
-        assert!(labels.contains(&"I0002"));
-        assert!(labels.contains(&"I0003"));
-        assert!(labels.contains(&"I0001"));
+        assert!(labels.contains(&"Harry Meowser (I0002)"));
+        assert!(labels.contains(&"Jane Meowser (I0003)"));
+        assert!(labels.contains(&"Molly Smith (I0001)"));
 
         // Incoming links: Harry (child_of) and Jane (parent_in) reference this family
         let referenced_by = front["extra"]["referenced_by"].as_table().unwrap();

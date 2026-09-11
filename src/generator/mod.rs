@@ -13,6 +13,8 @@ use crate::error::Error;
 use crate::index::ResolvedIndex;
 use crate::model::{GrampsDatabase, ObjectRef, ObjectType, ParseMetadata};
 
+use self::label::link_label;
+
 pub mod event;
 pub mod family;
 pub mod home;
@@ -212,14 +214,21 @@ pub fn properties_table(props: &[(&str, &str)]) -> toml::Value {
 /// Serialize `[extra.links]` or `[extra.referenced_by]` from
 /// `(target_ref, label)` pairs, grouped by object type into arrays of
 /// `{ id, label, url }` objects. Categories without links are omitted.
-pub fn links_table(db: &GrampsDatabase, links: &[(ObjectRef, String)]) -> toml::Value {
+pub fn links_table(
+    db: &GrampsDatabase,
+    idx: &ResolvedIndex,
+    links: &[(ObjectRef, String)],
+) -> toml::Value {
     let mut by_type: HashMap<ObjectType, Vec<toml::Value>> = HashMap::new();
     for (obj_ref, _) in links {
         let gramps_id = db.gramps_id(*obj_ref);
         let id_str = gramps_id.to_owned();
         let mut entry = toml::map::Map::new();
         entry.insert("id".into(), toml::Value::String(id_str.clone()));
-        entry.insert("label".into(), toml::Value::String(id_str.clone()));
+        entry.insert(
+            "label".into(),
+            toml::Value::String(link_label(db, idx, *obj_ref)),
+        );
         entry.insert(
             "url".into(),
             toml::Value::String(format!(
@@ -266,6 +275,7 @@ pub fn parse_frontmatter(path: &Path) -> Result<toml::Value, Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ChildRef, Event, EventRef, Family, Gender, Name, Note, Person};
 
     #[test]
     fn object_type_url_path_maps_each_type() {
@@ -295,5 +305,125 @@ mod tests {
         let g = Generator::new(&db, &idx, tmp.path());
         assert_eq!(g.slug("I0000"), "i0000");
         assert_eq!(g.slug("Mk12"), "mk12");
+    }
+
+    /// Named-person helper: Harry Meowser (I0000).
+    fn person(handle: &str, gramps_id: &str, first: &str, surname: &str) -> Person {
+        Person {
+            handle: handle.into(),
+            gramps_id: gramps_id.into(),
+            gender: Gender::Male,
+            names: vec![Name {
+                name_type: None,
+                first_name: Some(first.into()),
+                surname: Some(surname.into()),
+                call_name: None,
+                suffix: None,
+                title: None,
+                display_name: format!("{first} {surname}"),
+            }],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        }
+    }
+
+    #[test]
+    fn links_table_labels_use_object_descriptions() {
+        let mut db = GrampsDatabase::new();
+        // Harry (I0000) is a child of F0000 (parents Harry & Jane), references
+        // note N0000, is the Primary participant of birth event E0000, and
+        // F0000 has an unnamed child (I0002) whose label must dedupe.
+        let mut harry = person("p_h", "I0000", "Harry", "Meowser");
+        harry.event_refs = vec![EventRef {
+            handle: "e0".into(),
+            role: Some("Primary".into()),
+        }];
+        harry.child_of = vec!["f0".into()];
+        harry.note_refs = vec!["n0".into()];
+        db.people.push(harry);
+        db.people.push(person("p_j", "I0001", "Jane", "Meowser"));
+        db.people.push(Person {
+            handle: "p_u".into(),
+            gramps_id: "I0002".into(),
+            gender: Gender::Unknown,
+            names: vec![],
+            event_refs: vec![],
+            child_of: vec![],
+            parent_in: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.families.push(Family {
+            handle: "f0".into(),
+            gramps_id: "F0000".into(),
+            rel_type: "Married".into(),
+            father: Some("p_h".into()),
+            mother: Some("p_j".into()),
+            child_refs: vec![ChildRef {
+                handle: "p_u".into(),
+                father_rel: None,
+                mother_rel: None,
+            }],
+            event_refs: vec![],
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.events.push(Event {
+            handle: "e0".into(),
+            gramps_id: "E0000".into(),
+            event_type: "Birth".into(),
+            date: None,
+            place: None,
+            description: None,
+            note_refs: vec![],
+            media_refs: vec![],
+        });
+        db.notes.push(Note {
+            handle: "n0".into(),
+            gramps_id: "N0000".into(),
+            note_type: "General".into(),
+            text: "A short biographical test note.".into(),
+        });
+
+        let (idx, _) = crate::index::build_index(&db);
+
+        // Harry's forward links: family (both parents), birth event, note.
+        let links = idx.forward_links(ObjectRef::person(0));
+        let table = links_table(&db, &idx, links);
+        let families = table["families"].as_array().unwrap();
+        assert_eq!(
+            families[0]["label"].as_str(),
+            Some("Harry Meowser & Jane Meowser (F0000)")
+        );
+        let events = table["events"].as_array().unwrap();
+        assert_eq!(
+            events[0]["label"].as_str(),
+            Some("Birth of Harry Meowser (E0000)")
+        );
+        let notes = table["notes"].as_array().unwrap();
+        assert_eq!(
+            notes[0]["label"].as_str(),
+            Some("A short biographical test note. (N0000)")
+        );
+
+        // The family's forward links include the unnamed child: the label
+        // dedupes to the bare ID, never `I0002 (I0002)`.
+        let flinks = idx.forward_links(ObjectRef::family(0));
+        let ftable = links_table(&db, &idx, flinks);
+        let people = ftable["people"].as_array().unwrap();
+        let unnamed = people
+            .iter()
+            .find(|p| p["id"].as_str() == Some("I0002"))
+            .unwrap();
+        assert_eq!(unnamed["label"].as_str(), Some("I0002"));
+
+        // Reverse links: the note is referenced by Harry under his name.
+        let rlinks = idx.reverse_links(ObjectRef::note(0));
+        let rtable = links_table(&db, &idx, rlinks);
+        let people = rtable["people"].as_array().unwrap();
+        assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
     }
 }

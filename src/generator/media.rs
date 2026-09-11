@@ -48,11 +48,11 @@ fn media_extra(g: &Generator, media_index: usize, media: &MediaObject) -> toml::
     extra.insert("properties".into(), properties_table(&prop_pairs));
     extra.insert(
         "links".into(),
-        links_table(g.db, g.idx.forward_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.forward_links(obj_ref)),
     );
     extra.insert(
         "referenced_by".into(),
-        links_table(g.db, g.idx.reverse_links(obj_ref)),
+        links_table(g.db, g.idx, g.idx.reverse_links(obj_ref)),
     );
     // When the MIME type is an image *and* the file will actually be
     // copied to `static/media/`, the page renders it inline as an `<img>`;
@@ -188,7 +188,7 @@ mod tests {
         // Outgoing links: the linked note.
         let links = front["extra"]["links"].as_table().unwrap();
         let notes = links["notes"].as_array().unwrap();
-        assert_eq!(notes[0]["label"].as_str(), Some("N0000"));
+        assert_eq!(notes[0]["label"].as_str(), Some("Media note. (N0000)"));
     }
 
     #[test]
