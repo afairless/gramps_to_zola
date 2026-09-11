@@ -122,7 +122,7 @@ pub const PERSON_HTML: &str = r#"{% extends "base.html" %}
 {% if page.extra.portrait %}
 <img class="portrait" src="{{ page.extra.portrait }}" alt="Portrait of {{ page.title }}">
 {% endif %}
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -216,7 +216,7 @@ pub const FAMILY_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/families/">Families</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -275,7 +275,7 @@ pub const EVENT_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/events/">Events</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -326,7 +326,7 @@ pub const PLACE_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/places/">Places</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -377,7 +377,7 @@ pub const SOURCE_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/sources/">Sources</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -433,7 +433,7 @@ pub const MEDIA_HTML: &str = r#"{% extends "base.html" %}
   <img src="{{ page.extra.image }}" alt="{{ page.title }}">
 </figure>
 {% endif %}
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -484,7 +484,7 @@ pub const REPOSITORY_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/repositories/">Repositories</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -535,7 +535,7 @@ pub const NOTE_HTML: &str = r#"{% extends "base.html" %}
 <nav class="breadcrumb">
   <a href="/">Home</a> · <a href="/notes/">Notes</a> · {{ page.title }}
 </nav>
-<h1>{{ page.title }} <span class="gramps-id">({{ page.extra.gramps_id }})</span></h1>
+<h1>{{ page.title }}{% if page.title != page.extra.gramps_id %} <span class="gramps-id">({{ page.extra.gramps_id }})</span>{% endif %}</h1>
 {% if page.extra.properties | length %}
 <h2>Properties</h2>
 <dl>
@@ -967,6 +967,81 @@ mod tests {
         );
         // The page's own content is inside the block.
         assert!(rendered.contains("<h1>Harry Meowser"));
+    }
+
+    /// The h1 renders the `(ID)` chip only when the title is not the bare
+    /// Gramps ID — an unnamed person (title == own ID) renders a clean
+    /// heading instead of `I0000 (I0000)`.
+    #[test]
+    fn gramps_id_chip_dropped_when_title_is_the_id() {
+        let mut tera = tera::Tera::default();
+        for (name, content) in TEMPLATES {
+            tera.add_raw_template(name, content).unwrap();
+        }
+
+        // Title differs from the ID: the chip renders alongside the h1.
+        let rendered = tera.render("person.html", &context()).unwrap();
+        assert!(
+            rendered.contains("<h1>Harry Meowser <span class=\"gramps-id\">(I0000)</span></h1>"),
+            "a descriptive title keeps the gramps-id chip"
+        );
+        assert!(
+            !rendered.contains("<h1>Harry Meowser</h1>"),
+            "a descriptive title must not drop the chip"
+        );
+
+        // Title equals the ID (unnamed person): chip dropped, clean h1.
+        let unnamed = tera::Context::from_serialize(&serde_json::json!({
+            "config": {
+                "title": "Family Genealogy",
+                "extra": {
+                    "generator": {
+                        "tool": "gramps_to_zola",
+                        "version": "0.1.0",
+                        "parsed_at": "2025-01-01T12:00:00Z",
+                        "source_file": "family.gramps",
+                        "gramps_xml_version": "1.7.1",
+                        "counts": {
+                            "people": 1, "families": 1, "events": 1, "places": 1,
+                            "sources": 1, "media": 1, "repositories": 1, "notes": 1
+                        }
+                    }
+                }
+            },
+            "page": {
+                "title": "I0000",
+                "content": "",
+                "extra": {
+                    "gramps_id": "I0000",
+                    "properties": {},
+                    "links": {},
+                    "referenced_by": {}
+                }
+            }
+        }))
+        .expect("valid JSON context for unnamed-person template smoke test");
+
+        // Every item template drops the chip when the title is the ID.
+        for name in [
+            "person.html",
+            "family.html",
+            "event.html",
+            "note.html",
+            "media.html",
+            "place.html",
+            "source.html",
+            "repository.html",
+        ] {
+            let rendered = tera.render(name, &unnamed).unwrap();
+            assert!(
+                rendered.contains("<h1>I0000</h1>"),
+                "{name} must render a clean h1 for an unnamed person"
+            );
+            assert!(
+                !rendered.contains("gramps-id"),
+                "{name} must drop the chip when the title is the bare ID"
+            );
+        }
     }
 
     /// The stylesheet defines selectors for the layout pieces the
