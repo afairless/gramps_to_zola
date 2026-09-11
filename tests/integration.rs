@@ -147,7 +147,7 @@ fn full_pipeline_generates_expected_event_page() {
     let event_path = tmp.path().join("content/events/e0000.md");
     assert!(event_path.is_file(), "event page missing");
     let front = frontmatter(&event_path);
-    assert_eq!(front["title"].as_str(), Some("Birth"));
+    assert_eq!(front["title"].as_str(), Some("Birth of Harry Meowser"));
     assert_eq!(front["template"].as_str(), Some("event.html"));
     assert_eq!(front["extra"]["gramps_id"].as_str(), Some("E0000"));
 
@@ -169,6 +169,32 @@ fn full_pipeline_generates_expected_event_page() {
     assert_eq!(people.len(), 1);
     assert_eq!(people[0]["label"].as_str(), Some("Harry Meowser (I0000)"));
     assert_eq!(people[0]["url"].as_str(), Some("/people/i0000/"));
+}
+
+#[test]
+fn full_pipeline_generates_events_index_with_participant_labels() {
+    let tmp = tempfile::tempdir().unwrap();
+    run_pipeline(tmp.path(), &[]);
+
+    let events_path = tmp.path().join("content/events/_index.md");
+    assert!(events_path.is_file(), "events index missing");
+    let raw = fs::read_to_string(&events_path).unwrap();
+    let markdown = raw.split_once("\n+++\n").unwrap().1;
+    let lines: Vec<&str> = markdown.lines().collect();
+    assert_eq!(lines.len(), 3, "one line per fixture event");
+    assert_eq!(
+        lines[0],
+        "- [Birth of Harry Meowser (E0000)](/events/e0000/)"
+    );
+    // Marriage has only a Family-role participant: fall back to all.
+    assert_eq!(
+        lines[1],
+        "- [Marriage of Jane Meowser (E0002)](/events/e0002/)"
+    );
+    assert_eq!(
+        lines[2],
+        "- [Death of Harry Meowser (E0001)](/events/e0001/)"
+    );
 }
 
 #[test]
@@ -670,7 +696,7 @@ fn realistic_fixture_surfaces_full_dataset() {
     assert_eq!(events[0]["role"].as_str(), Some("Primary"));
     assert_eq!(events[0]["url"].as_str(), Some("/events/e0003/"));
     assert_eq!(events[1]["type"].as_str(), Some("Marriage"));
-    assert_eq!(events[1]["role"].as_str(), Some("Family"));
+    assert_eq!(events[1]["role"].as_str(), Some("Primary"));
 
     let family = &person["extra"]["family"];
     let parents = family["parents"].as_array().unwrap();
@@ -712,7 +738,7 @@ fn realistic_fixture_surfaces_full_dataset() {
     );
     assert_eq!(
         events[1]["label"].as_str(),
-        Some("Marriage of Harry Meowser & Luna Furball (E0004)")
+        Some("Marriage of Harry Meowser & 1 other (E0004)")
     );
 
     // Event page: place link and participant are named.
@@ -794,21 +820,45 @@ fn realistic_fixture_surfaces_full_dataset() {
         .lines()
         .collect();
     assert_eq!(lines.len(), 7, "one line per fixture event");
-    assert_eq!(lines[0], "- [Birth (E0000)](/events/e0000/)");
-    assert_eq!(lines[1], "- [Birth (E0001)](/events/e0001/)");
-    assert_eq!(lines[2], "- [Marriage (E0002)](/events/e0002/)");
+    assert_eq!(lines[0], "- [Birth of Tom Meowser (E0000)](/events/e0000/)");
+    assert_eq!(
+        lines[1],
+        "- [Birth of Luna Furball (E0001)](/events/e0001/)"
+    );
+    assert_eq!(
+        lines[2],
+        "- [Marriage of Tom Meowser & Jane Meowser (E0002)](/events/e0002/)"
+    );
     // Partial (2000-03) and free-text (about 1980) years sort correctly.
-    assert_eq!(lines[3], "- [Birth (E0003)](/events/e0003/)");
-    assert_eq!(lines[4], "- [Death (E0005)](/events/e0005/)");
-    assert_eq!(lines[5], "- [Marriage (E0004)](/events/e0004/)");
-    assert_eq!(lines[6], "- [Birth (E0006)](/events/e0006/)");
+    assert_eq!(
+        lines[3],
+        "- [Birth of Harry Meowser (E0003)](/events/e0003/)"
+    );
+    assert_eq!(lines[4], "- [Death of Tom Meowser (E0005)](/events/e0005/)");
+    // Harry is Primary, Luna Witness: only the Primary is named, with a
+    // `& N other(s)` tail for the non-Primary participant.
+    assert_eq!(
+        lines[5],
+        "- [Marriage of Harry Meowser & 1 other (E0004)](/events/e0004/)"
+    );
+    assert_eq!(
+        lines[6],
+        "- [Birth of Kitty Meowser (E0006)](/events/e0006/)"
+    );
 
-    // The event page shows the raw date, not a fabricated full date.
+    // The event page shows the raw date, not a fabricated full date, and
+    // the title names the participants (same text as the link label minus
+    // the ID suffix).
     let e0003 = frontmatter(&site.join("content/events/e0003.md"));
-    assert_eq!(e0003["title"].as_str(), Some("Birth"));
+    assert_eq!(e0003["title"].as_str(), Some("Birth of Harry Meowser"));
     assert_eq!(
         e0003["extra"]["properties"]["Date"].as_str(),
         Some("2000-03")
+    );
+    let e0004 = frontmatter(&site.join("content/events/e0004.md"));
+    assert_eq!(
+        e0004["title"].as_str(),
+        Some("Marriage of Harry Meowser & 1 other")
     );
 
     // --- Media: image URLs only for files that actually get copied ---
@@ -849,7 +899,7 @@ fn realistic_fixture_surfaces_full_dataset() {
     );
     assert_eq!(
         lines[5],
-        "- **2021-08-15** Marriage — England: Harry Meowser (Family), Luna Furball (Family)"
+        "- **2021-08-15** Marriage — England: Harry Meowser (Primary), Luna Furball (Witness)"
     );
     assert_eq!(
         lines[6],

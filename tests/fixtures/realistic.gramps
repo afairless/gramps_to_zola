@@ -109,7 +109,7 @@
         <surname>Furball</surname>
       </name>
       <eventref hlink="_e004" role="Primary"/>
-      <eventref hlink="_e005" role="Family"/>
+      <eventref hlink="_e005" role="Primary"/>
       <childof hlink="_f001"/>
       <parentin hlink="_f002"/>
       <objref hlink="_m001"/>
@@ -142,7 +142,7 @@
         <surname>Furball</surname>
       </name>
       <eventref hlink="_e002" role="Primary"/>
-      <eventref hlink="_e005" role="Family"/>
+      <eventref hlink="_e005" role="Witness"/>
       <parentin hlink="_f002"/>
     </person>
     <person handle="_p005" id="I0004" change="1704067200">

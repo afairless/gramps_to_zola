@@ -1,6 +1,7 @@
 //! Event page generation: section index + item pages.
 
 use crate::error::Error;
+use crate::generator::label::{event_description, link_label};
 use crate::generator::{Generator, links_table, properties_table};
 use crate::index::ResolvedIndex;
 use crate::model::{Event, GrampsDatabase, ObjectRef};
@@ -77,8 +78,8 @@ pub fn generate(g: &Generator) -> Result<(), Error> {
     let mut index_body = String::new();
     for (index, event) in &sorted {
         let slug = g.slug(&event.gramps_id);
-        let title = event.event_type.clone();
-        let index_label = format!("{} ({})", event.event_type, event.gramps_id);
+        let title = event_description(g.db, g.idx, *index, event);
+        let index_label = link_label(g.db, g.idx, ObjectRef::event(*index));
         index_body.push_str(&format!(
             "- [{label}](/events/{slug}/)\n",
             label = index_label
@@ -259,6 +260,31 @@ mod tests {
     }
 
     #[test]
+    fn event_index_lines_use_participant_labels() {
+        let db = sample_db();
+        let (idx, _) = crate::index::build_index(&db);
+        let tmp = tempfile::tempdir().unwrap();
+        let g = Generator::new(&db, &idx, tmp.path());
+
+        generate(&g).unwrap();
+
+        let raw = std::fs::read_to_string(tmp.path().join("content/events/_index.md")).unwrap();
+        let markdown = raw.split_once("\n+++\n").unwrap().1;
+        let lines: Vec<&str> = markdown.lines().collect();
+        assert_eq!(
+            lines[0], "- [Birth of Harry Meowser (E0001)](/events/e0001/)",
+            "Birth names its Primary participant"
+        );
+        assert_eq!(
+            lines[1], "- [Death of Harry Meowser (E0000)](/events/e0000/)",
+            "Death names its Primary participant"
+        );
+        // Marriage has only a Family-role person: fall back to all
+        // participants (here unnamed, so the bare ID).
+        assert_eq!(lines[2], "- [Marriage of I0001 (E0002)](/events/e0002/)");
+    }
+
+    #[test]
     fn event_page_has_expected_frontmatter() {
         let db = sample_db();
         let (idx, _) = crate::index::build_index(&db);
@@ -268,7 +294,7 @@ mod tests {
         generate(&g).unwrap();
 
         let front = frontmatter_of(&g, "content/events/e0001.md");
-        assert_eq!(front["title"].as_str(), Some("Birth"));
+        assert_eq!(front["title"].as_str(), Some("Birth of Harry Meowser"));
         assert_eq!(front["template"].as_str(), Some("event.html"));
         assert_eq!(front["extra"]["gramps_id"].as_str(), Some("E0001"));
         assert_eq!(
